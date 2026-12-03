@@ -336,7 +336,7 @@ function moveCell(d) {
 }
 const placeRange = (a, b) => (a === b ? ord(a) : `${ord(a)} to ${ord(b)}`);
 
-function whatIfSection(s, q) {
+function whatIfSection(s, q, base = `#/season/${s.year}/whatif`) {
   const W = DATA.whatIf?.[s.year];
   if (!W || !W.weeks) return empty("arrows-shuffle", "Nothing to replay yet", "This fills in once the first week of games is final.");
   const live = s.status !== "complete";
@@ -348,7 +348,7 @@ function whatIfSection(s, q) {
   const vs = q.get("vs") === "average" ? "average" : "median";
   const E = W.extra[vs];
   const keys = Object.keys(E).sort((a, b) => E[a].rank - E[b].rank);
-  const href = (v) => `#/season/${s.year}/whatif${v === "average" ? "?vs=average" : ""}`;
+  const href = (v) => `${base}${v === "average" ? "?vs=average" : ""}`;
   const switcher = `<div class="btn-group mb-3" role="group" aria-label="Extra game against">
     <a class="btn ${vs === "median" ? "active" : ""}" href="${href("median")}" ${vs === "median" ? `aria-current="true"` : ""}>League median</a>
     <a class="btn ${vs === "average" ? "active" : ""}" href="${href("average")}" ${vs === "average" ? `aria-current="true"` : ""}>League average</a></div>`;
@@ -397,6 +397,18 @@ function whatIfSection(s, q) {
     `Every team keeps its real weekly scores${through}; only the opponents change. The season was replayed ${f0(W.sims)} times with a random schedule each week. Ranked by average wins.`);
 
   return part1 + part2;
+}
+
+// Top level What if page: pick a season, defaulting to the one being played (or the latest).
+function pageWhatIf(year, q) {
+  const list = [...H.seasons].sort((a, b) => b.year - a.year);
+  const s = year ? list.find((x) => x.year === Number(year)) : list.find((x) => x.status !== "complete") || list[0];
+  if (!s) return notFound();
+  const vs = q.get("vs") === "average" ? "?vs=average" : "";
+  return header("What if", {
+    lead: "The same seasons with different rules: an extra weekly game against the league median or average, and the season replayed with 1,000 random schedules.",
+  }) + body(tabs(list.map((x) => [String(x.year), `${x.year}${x.status !== "complete" ? " (now)" : ""}`, x.status !== "complete" ? "broadcast" : "calendar", `#/whatif/${x.year}${vs}`]), String(s.year)) +
+    whatIfSection(s, q, `#/whatif/${s.year}`));
 }
 
 function pageSeasons() {
@@ -757,7 +769,7 @@ for (const ev of ["pointerover", "focusin"]) document.addEventListener(ev, (e) =
 for (const ev of ["pointerout", "focusout"]) document.addEventListener(ev, (e) => { if (e.target.closest?.("[data-tip]")) hideTip(); });
 
 // ---------- router ----------
-const TITLES = { "": "Home", seasons: "Seasons", season: "Season", managers: "Managers", manager: "Manager", stats: "Stats", records: "Record book", h2h: "Head to head", game: "Game" };
+const TITLES = { whatif: "What if", "": "Home", seasons: "Seasons", season: "Season", managers: "Managers", manager: "Manager", stats: "Stats", records: "Record book", h2h: "Head to head", game: "Game" };
 
 function route({ keepScroll = false } = {}) {
   if (!H) return;
@@ -772,7 +784,7 @@ function route({ keepScroll = false } = {}) {
   const q = new URLSearchParams(query);
   const pages = {
     "": pageHome, seasons: pageSeasons, season: () => pageSeason(a, b, q), managers: pageManagers,
-    manager: () => pageManager(a), stats: () => pageStats(a, q), records: pageRecords, h2h: pageH2H, game: () => pageGame(a),
+    manager: () => pageManager(a), stats: () => pageStats(a, q), whatif: () => pageWhatIf(a, q), records: pageRecords, h2h: pageH2H, game: () => pageGame(a),
   };
   app.innerHTML = (pages[page] || notFound)();
   for (const el of app.querySelectorAll("[data-w]")) el.style.width = `${el.dataset.w}%`;
@@ -813,6 +825,10 @@ document.querySelector(".skip-link")?.addEventListener("click", (e) => {
 // comes back as a tiny 304.
 const gamesLive = () => DATA?.mode === "live";
 let etag = null, lastLoad = 0, pollTimer = null;
+// Set when the server reports a newer deploy than the one this page loaded. The page then
+// reloads at the next natural moment (a link tap, or coming back to the tab), never mid-read.
+let firstBuild, newVersion = false;
+const reloadIfUpdated = () => { if (newVersion) { location.reload(); return true; } return false; };
 const liveStatus = document.getElementById("live-status");
 
 const pollDelay = () => Math.max(30, DATA?.refreshSeconds || 300) * 1000;
@@ -836,6 +852,8 @@ async function refresh() {
     if (next) {
       const first = !H;
       const sameData = DATA && etag && JSON.stringify(next.seasons) === JSON.stringify(DATA.seasons) && JSON.stringify(next.race) === JSON.stringify(DATA.race) && JSON.stringify(next.whatIf) === JSON.stringify(DATA.whatIf);
+      if (firstBuild === undefined) firstBuild = next.build;
+      else if (next.build && next.build !== firstBuild) newVersion = true;
       DATA = next;
       document.getElementById("brand-name").textContent = DATA.title;
       if (!sameData) {
@@ -875,7 +893,8 @@ function announce(text) { if (announcer) { announcer.textContent = ""; setTimeou
 document.addEventListener("visibilitychange", () => {
   if (!H) return;
   if (document.hidden) clearTimeout(pollTimer);
-  else if (Date.now() - lastLoad > 30e3) refresh();
+  else if (reloadIfUpdated()) return;
+  else if (Date.now() - lastLoad > 30e3) refresh().then(reloadIfUpdated); // just came back: safe to reload now
   else pollTimer = setTimeout(refresh, pollDelay());
 });
 
@@ -891,5 +910,5 @@ async function main() {
   }
 }
 
-window.addEventListener("hashchange", () => route());
+window.addEventListener("hashchange", () => { if (!reloadIfUpdated()) route(); });
 main();

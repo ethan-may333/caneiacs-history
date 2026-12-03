@@ -6,6 +6,8 @@ import { syncIfStale, staleAfter } from "./sync.js";
 import { readLeague } from "./store.js";
 
 let cached = { version: null, body: null, etag: null };
+// Which deploy this is, so open pages can tell when the site itself has been updated.
+const BUILD = process.env.VERCEL_DEPLOYMENT_ID || process.env.BUILD_ID || null;
 
 export async function handleLeague({ ifNoneMatch } = {}) {
   await ensureReady();
@@ -25,6 +27,7 @@ export async function handleLeague({ ifNoneMatch } = {}) {
     const league = await readLeague(pool);
     const body = JSON.stringify({
       title: config().title,
+      build: BUILD,
       syncedAt: last?.value || null,
       mode: mode?.value || "season",
       refreshSeconds: Math.round(staleAfter(mode?.value) / 1000),
@@ -32,7 +35,7 @@ export async function handleLeague({ ifNoneMatch } = {}) {
       ...league,
     });
     // Hash only the league data, so a sync that changed nothing still matches the browser's copy.
-    const etag = `"${crypto.createHash("sha1").update(JSON.stringify(league.seasons)).update(JSON.stringify(league.race)).update(JSON.stringify(league.whatIf)).update(String(syncError)).digest("base64url")}"`;
+    const etag = `"${crypto.createHash("sha1").update(JSON.stringify(league.seasons)).update(JSON.stringify(league.race)).update(JSON.stringify(league.whatIf)).update(String(syncError)).update(String(BUILD)).digest("base64url")}"`;
     cached = { version: key, body, etag };
   }
   const headers = {

@@ -278,3 +278,4 @@ a, button, summary { touch-action: manipulation; }
 
 /* Keep absolutely positioned bits (screen reader text) inside a table's scroll box, so they can't widen the page. */
 .table-responsive { position: relative; }
+.navbar .nav-link-title { white-space: nowrap; }

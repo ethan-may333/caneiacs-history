@@ -131,7 +131,7 @@ If those settings change, update `playoffRace` in `server/race.js`.
 
 ## What if
 
-Each season's **What if** tab (computed by `server/whatif.js` after every sync and stored in the `what_if` table):
+The **What if** page in the main menu (also a tab on each season page; computed by `server/whatif.js` after every sync and stored in the `what_if` table):
 
 - **Extra game against the league median or average:** every week each team also "plays" that week's median
   (or average) score: a win for beating it, a loss for falling short. Shows the re-ranked standings, how far each
