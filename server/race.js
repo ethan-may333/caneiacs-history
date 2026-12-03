@@ -17,7 +17,9 @@ const MAX_EXACT_GAMES = 18;       // 2^18 outcomes is still quick
 const SHRINK_GAMES = 5;           // pull each team's scoring average toward the league average
 
 // opts.oddsOnly skips clinch scenarios (used for the week by week history, where only the odds matter).
-export function playoffRace(season, statsByTeam, { sims: SIMS_N = SIMS, oddsOnly = false } = {}) {
+// opts.live: the week being played (server/live.js). Its games are simulated from the live projected
+// final scores, so the odds move as points come in instead of waiting for the week to be final.
+export function playoffRace(season, statsByTeam, { sims: SIMS_N = SIMS, oddsOnly = false, live = null } = {}) {
   const N = season.playoffTeams || 6;
   const BYES = N === 6 ? 2 : N === 4 ? 0 : Math.max(0, 2 ** Math.ceil(Math.log2(N)) - N);
   const teams = season.teams.map((t) => {
@@ -25,7 +27,12 @@ export function playoffRace(season, statsByTeam, { sims: SIMS_N = SIMS, oddsOnly
     return { key: t.teamKey, name: t.teamName, w2: 2 * s.w + s.t, w: s.w, l: s.l, t: s.t, pf: s.pf, scores: s.scores };
   });
   const idx = Object.fromEntries(teams.map((t, i) => [t.key, i]));
-  const games = season.remaining.map((g) => ({ ...g, ai: idx[g.a], bi: idx[g.b] }));
+  const liveBy = {};
+  for (const x of live?.games || []) if (x.type === "regular") liveBy[`${live.week}|${x.a}|${x.b}`] = x;
+  const games = season.remaining.map((g) => {
+    const x = liveBy[`${g.week}|${g.a}|${g.b}`] || null;
+    return { ...g, ai: idx[g.a], bi: idx[g.b], live: x && (x.aPts || x.bPts || x.aSd || x.bSd) ? x : null };
+  });
   const T = teams.length, G = games.length;
   const nextWeek = G ? Math.min(...games.map((g) => g.week)) : null;
   const thisWeek = games.map((g, i) => ({ ...g, gi: i })).filter((g) => g.week === nextWeek);
@@ -76,7 +83,9 @@ export function playoffRace(season, statsByTeam, { sims: SIMS_N = SIMS, oddsOnly
     for (let i = 0; i < T; i++) { w2[i] = teams[i].w2; pf[i] = teams[i].pf; }
     for (let k = 0; k < G; k++) {
       const g = games[k];
-      const sa = mu[g.ai] + sigma * gauss(rand), sb = mu[g.bi] + sigma * gauss(rand);
+      const L = g.live;
+      const sa = L ? L.aProj + L.aSd * gauss(rand) : mu[g.ai] + sigma * gauss(rand);
+      const sb = L ? L.bProj + L.bSd * gauss(rand) : mu[g.bi] + sigma * gauss(rand);
       pf[g.ai] += sa; pf[g.bi] += sb;
       if (sa > sb) { w2[g.ai] += 2; aWon[k] = 1; } else { w2[g.bi] += 2; aWon[k] = 0; }
     }
@@ -147,7 +156,8 @@ export function playoffRace(season, statsByTeam, { sims: SIMS_N = SIMS, oddsOnly
     weeksLeft: [...new Set(games.map((g) => g.week))], teams: result,
     sigma, leagueMean,
     // Next week's games: expected scores and how often each side won in the simulations.
-    matchups: thisWeek.map((g, k) => ({ a: g.a, b: g.b, aMu: mu[g.ai], bMu: mu[g.bi], aWin: outcomeCount[k][0] / sims })),
+    matchups: thisWeek.map((g, k) => ({ a: g.a, b: g.b, aMu: g.live ? g.live.aProj : mu[g.ai], bMu: g.live ? g.live.bProj : mu[g.bi], aWin: outcomeCount[k][0] / sims })),
+    usesLive: games.some((g) => g.live),
   };
 }
 

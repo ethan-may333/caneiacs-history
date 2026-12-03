@@ -131,7 +131,13 @@ Leaders need at least 10 regular season games (`MIN_GAMES` in `app.js`).
 - **What a team needs:** whether it controls its own destiny, the rival losses it must have, combinations that
   get it in if it wins out, the results that clinch or eliminate it this week, its odds with a win or a loss,
   and which other games to root for.
-- **Live games:** games being played count as undecided until Sleeper finalizes the week, then the odds update.
+- **Live games:** this week's games are simulated from `server/live.js`'s projected finals (points so far plus
+  projected points still to come), so the odds move during games. Clinched and eliminated stay exact and only
+  change once Sleeper finalizes the week. Odds by week for a season in play are recomputed every sync, so stat
+  corrections flow through.
+- **When it syncs:** every minute while any NFL game is on (from the NFL schedule) or this week's points are
+  still moving, every 5 minutes otherwise in season; projections for the current week refresh every 10 minutes
+  during games, 30 otherwise.
 
 - **Title and final odds:** each simulated season continues into the playoff bracket (byes for the top 2;
   1 seed plays the 4/5 winner, 2 seed the 3/6 winner), with games drawn from the same scoring model.

@@ -301,7 +301,7 @@ function pageHome() {
     ${section("Champions", `<div class="row row-cards">${cards.join("")}</div>`)}
     ${current ? (current.remaining.length
       ? section(`${current.year} playoff race`, raceTable(current) + `<div class="mt-3"><a href="#/season/${current.year}/race" class="fw-medium">See what every team needs ${icon("arrow-right")}</a></div>`,
-        `Chances to make the top ${current.playoffTeams}, updated live as games finish.`)
+        `Chances to make the top ${current.playoffTeams}. They move with live scores while games are on.`)
       : section(`${current.year} standings`, standingsTable(current), "All play and luck show who's really been the best team so far.")) : ""}
     ${section("Stat leaders", `<div class="row row-cards">${["pct", "ppg", "luck", "eff"].map(lead).join("")}</div>
       <div class="mt-3"><a href="#/stats" class="fw-medium">See every stat ${icon("arrow-right")}</a></div>`, `Career leaders among managers with at least ${MIN_GAMES} games.`)}
@@ -459,7 +459,7 @@ function raceSection(s, q) {
   const tile = (n, label, ic) => `<div class="col-4"><div class="card race-tile"><div class="card-body"><div class="text-secondary small mb-1">${icon(ic, "me-1")}${label}</div><div class="h2 mb-0 num">${n}</div></div></div></div>`;
   return `
     <p class="text-secondary text-pretty mb-2">Week ${R.nextWeek} of ${s.regularSeasonWeeks}: ${plural(weeksLeft, "week")} and ${plural(R.gamesLeft, "game")} left in the regular season. The top ${R.N} make the playoffs${R.BYES ? `, and the top ${R.BYES} get a first round bye` : ""}. Ties are broken by points for.</p>
-    <p class="text-secondary text-pretty small mb-4">Odds come from ${f0(R.sims)} simulated finishes of the remaining games, based on each team’s scoring this season. <strong>Clinched</strong> and <strong>eliminated</strong> are certain: they hold for every possible result, even when the points tiebreaker goes the wrong way.${liveNow ? ` Week ${R.nextWeek} games are underway; until Sleeper finalizes the week they count as undecided, and this page updates by itself.` : ""}</p>
+    <p class="text-secondary text-pretty small mb-4">Odds come from ${f0(R.sims)} simulated finishes of the remaining games, based on each team’s scoring this season. <strong>Clinched</strong> and <strong>eliminated</strong> are certain: they hold for every possible result, even when the points tiebreaker goes the wrong way.${R.usesLive && !DATA.live?.[s.year]?.started ? ` Week ${R.nextWeek} uses Sleeper’s projections for the lineups that are set.` : R.usesLive ? ` Week ${R.nextWeek} games in progress use the points already scored plus each starter’s projected points still to come, so the odds move as games are played. Clinched and eliminated wait until Sleeper finalizes the week. This page updates by itself.` : liveNow ? ` Week ${R.nextWeek} games are underway; this page updates by itself.` : ""}</p>
     <div class="row row-cards mb-4">${tile(clinched.length, "Clinched", "circle-check")}${tile(alive.length, "In the hunt", "flag")}${tile(out.length, "Eliminated", "circle-x")}</div>
     <div class="mb-5">${raceOddsTable(s, R)}</div>
     ${alive.length ? section("What each team needs", `<p class="text-secondary mb-3">Teams still in the hunt. Select one to see its paths in and out.</p><div class="card race-card">${hunt}</div>`) : ""}

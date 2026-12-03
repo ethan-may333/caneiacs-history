@@ -47,7 +47,7 @@ export function liveWeek(season, { schedule, teamMean }) {
     const diff = a.proj - b.proj;
     const aWin = g.final !== false ? (g.a.score > g.b.score ? 1 : g.a.score < g.b.score ? 0 : 0.5) : sd > 0 ? phi(diff / sd) : diff > 0 ? 1 : diff < 0 ? 0 : 0.5;
     return { a: g.a.teamKey, b: g.b.teamKey, type: g.type, final: g.final !== false,
-      aPts: a.pts, bPts: b.pts, aProj: r2(a.proj), bProj: r2(b.proj), aWin: r4(aWin), aLeft: a.left, bLeft: b.left,
+      aPts: a.pts, bPts: b.pts, aProj: r2(a.proj), bProj: r2(b.proj), aSd: r2(a.sd), bSd: r2(b.sd), aWin: r4(aWin), aLeft: a.left, bLeft: b.left,
       _a: a, _b: b };
   });
 
@@ -71,8 +71,9 @@ export function liveWeek(season, { schedule, teamMean }) {
   }
 
   const started = rows.some((r) => r.aPts || r.bPts);
+  const nflLive = Object.values(status).some((x) => x === "in_game");
   return {
-    week, started, source: starters && withProj / starters >= 0.5 ? "projections" : "season",
+    week, started, nflLive, source: starters && withProj / starters >= 0.5 ? "projections" : "season",
     games: rows.map(({ _a, _b, ...r }) => r), shotgun,
   };
 }
