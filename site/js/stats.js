@@ -44,6 +44,7 @@ export function buildHistory(seasons, managerConfig) {
   const counted = finalGames.filter((g) => g.type !== "consolation");
 
   const h = { seasons, managers, teamIndex, games, finalGames, counted };
+  h.weekly = weeklyHighLow(finalGames);
   h.drafted = draftedNames(seasons);
   h.rows = buildRows(h);
 
@@ -322,3 +323,24 @@ export function records(h, n = 10) {
 
 export const margin = (g) => (g.a ? Math.abs(g.a.score - g.b.score) : Math.abs(g.score - g.opp));
 export const round = (x) => Math.round(x * 100) / 100;
+
+// Every final regular season week: the top scorer and the lowest scorer ("Shotgun of the week").
+// Ties list every team on the same score. Newest week last.
+export function weeklyHighLow(finalGames) {
+  const byWeek = new Map();
+  for (const g of finalGames) {
+    if (g.type !== "regular") continue;
+    const key = `${g.year}-${g.week}`;
+    if (!byWeek.has(key)) byWeek.set(key, { year: g.year, week: g.week, sides: [] });
+    byWeek.get(key).sides.push(g.a, g.b);
+  }
+  const out = [];
+  for (const w of byWeek.values()) {
+    const scores = w.sides.map((x) => x.score);
+    const hi = Math.max(...scores), lo = Math.min(...scores);
+    if (hi <= 0) continue;
+    const pick = (v) => w.sides.filter((x) => x.score === v).map((x) => ({ teamKey: x.teamKey, managerId: x.managerId, teamName: x.teamName, score: x.score }));
+    out.push({ year: w.year, week: w.week, high: pick(hi), low: pick(lo), teams: w.sides.length });
+  }
+  return out.sort((a, b) => a.year - b.year || a.week - b.week);
+}

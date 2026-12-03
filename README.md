@@ -142,6 +142,19 @@ The **What if** page in the main menu (also a tab on each season page; computed 
 
 Both use only final regular season weeks, so during the season they cover the weeks played so far.
 
+## Shotgun of the week
+
+The lowest scorer of every final regular season week shotguns a beer. The home page shows the latest week's
+shotgun and top score (plus, while games are live, who's lowest so far), each season's Weeks tab lists every week,
+and the Record book has the all-time shotgun leaderboard. Computed in `weeklyHighLow` in `site/js/stats.js`.
+
+## Analytics
+
+Vercel Web Analytics (cookieless), using the plain-HTML setup: `site/js/analytics.js` loads
+`/_vercel/insights/script.js` on the live site only. The site routes with `#/` hashes, which the script can't
+see, so `app.js` sends one page view per page visited (grouped by page type, e.g. `/season/[year]/[tab]`).
+Turn it on once in the Vercel dashboard (project → Analytics → Enable), then redeploy.
+
 ## Design rules
 
 The UI follows the Vercel Web Interface Guidelines, the UNICEF UX/UI guidelines and the elayadesign skills.

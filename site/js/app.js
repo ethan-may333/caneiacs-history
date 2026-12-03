@@ -127,6 +127,44 @@ function luckScatter(items) {
 }
 
 // ---------- pages ----------
+// ---------- shotgun of the week ----------
+// Lowest scorer of each final regular season week shotguns a beer; the top scorer gets the crown.
+const names = (list) => list.map((x) => `<span translate="no">${esc(x.teamName)}</span>`).join(" and ");
+const people = (list) => list.map((x) => `<span translate="no">${esc(mgr(x.managerId).name)}</span>`).join(" and ");
+const sidesCell = (list) => list.map((x) => `<div class="fw-medium" translate="no">${esc(x.teamName)}</div><div class="small text-secondary">${mlink(x.managerId, "text-secondary")}</div>`).join("");
+
+// While a week is being played: who's lowest among teams that have points on the board.
+function onTheHook(s) {
+  if (!s || DATA.mode !== "live") return null;
+  const week = s.currentWeek;
+  const sides = s.remaining.filter((g) => g.week === week && g.started)
+    .flatMap((g) => [{ k: g.a, pts: g.aPts }, { k: g.b, pts: g.bPts }]).filter((x) => x.pts > 0);
+  if (sides.length < 2) return null;
+  const low = Math.min(...sides.map((x) => x.pts));
+  return { week, low, teams: sides.filter((x) => x.pts === low).map((x) => ({ teamKey: x.k, managerId: teamMgr(x.k), teamName: teamName(x.k), score: x.pts })) };
+}
+
+function weekAwards(w, { live = null, link = true } = {}) {
+  const lo = w.low, hi = w.high;
+  const card = (cls, ic, title, list, foot) => `<div class="col-sm-6"><div class="card h-100 ${cls}"><div class="card-body">
+    <div class="d-flex align-items-center justify-content-between mb-3"><span class="eyebrow">${icon(ic)} ${title}</span><span class="text-secondary small">${w.year} · Week ${w.week}</span></div>
+    <div class="d-flex align-items-center gap-3">${avatar(mgr(list[0].managerId), "avatar-md")}<div class="min-w-0">
+      <div class="h3 mb-0" translate="no">${names(list)}</div><div class="text-secondary">${people(list)}</div></div>
+      <div class="ms-auto text-end"><div class="h2 mb-0 num">${f2(list[0].score)}</div><div class="small text-secondary">points</div></div></div>
+    ${foot}</div></div></div>`;
+  const hook = live ? `<div class="hook mt-3 small">${icon("broadcast", "me-1")}Week ${live.week} so far: ${names(live.teams)} (${people(live.teams)}) is lowest with <span class="num fw-medium">${f2(live.low)}</span>. Games still in progress.</div>` : "";
+  return `<div class="row row-cards">
+    ${card("card-shotgun", "beer", "Shotgun of the week", lo, `<p class="text-secondary small mt-3 mb-0">${lo.length > 1 ? "Tied for the lowest score in the league. Both shotgun a beer." : "Lowest score in the league. Time to shotgun a beer."}</p>${hook}`)}
+    ${card("", "crown", "Top score of the week", hi, `<p class="text-secondary small mt-3 mb-0">Highest score in the league${hi.length > 1 ? " (tied)" : ""}.</p>`)}
+  </div>${link ? `<div class="mt-3"><a href="#/season/${w.year}/weeks" class="fw-medium">Every week’s shotgun and top score ${icon("arrow-right")}</a></div>` : ""}`;
+}
+
+function shotgunTable(list) {
+  return table([{ label: "Week", num: 1, w1: 1 }, { label: `${icon("beer", "me-1")}Shotgun of the week` }, { label: "Points", num: 1 }, { label: `${icon("crown", "me-1")}Top score` }, { label: "Points", num: 1 }],
+    [...list].reverse().map((w) => [w.week, sidesCell(w.low), `<span class="fw-medium">${f2(w.low[0].score)}</span>`, sidesCell(w.high), `<span class="fw-medium">${f2(w.high[0].score)}</span>`]),
+    { title: "Shotgun of the week", sub: "The lowest scorer each week shotguns a beer. Final regular season weeks; newest first." });
+}
+
 function pageHome() {
   const done = H.seasons.filter((s) => s.champion);
   const current = H.seasons.find((s) => s.status === "in_season");
@@ -171,6 +209,7 @@ function pageHome() {
   };
 
   return header(esc(DATA.title), { pretitle: "League history", lead: `${plural(H.seasons.length, "season")} · ${plural(H.finalGames.length, "game")} played · ${plural(Object.keys(H.managers).length, "manager")} since ${H.seasons[0].year}` }) + body(`
+    ${H.weekly.length ? (() => { const w = H.weekly.at(-1); return section(`Week ${w.week}: shotgun and top score`, weekAwards(w, { live: onTheHook(current) })); })() : ""}
     ${section("Champions", `<div class="row row-cards">${cards.join("")}</div>`)}
     ${current ? (current.remaining.length
       ? section(`${current.year} playoff race`, raceTable(current) + `<div class="mt-3"><a href="#/season/${current.year}/race" class="fw-medium">See what every team needs ${icon("arrow-right")}</a></div>`,
@@ -474,7 +513,8 @@ function pageSeason(year, tab = "standings", q = new URLSearchParams()) {
       { sticky: true, title: "Team stats", sub: "Hover or long press a column name for its definition, or see them all on the Stats page." });
   }
   if (tab === "whatif") content = whatIfSection(s, q);
-  if (tab === "weeks") content = games.length ? `<div class="row row-cards">${weekCards(games)}</div>` : empty("calendar-week", "No games yet", "Scores show up here once week 1 starts.");
+  const seasonWeekly = H.weekly.filter((w) => w.year === s.year);
+  if (tab === "weeks") content = games.length ? `${seasonWeekly.length ? `<div class="mb-5">${shotgunTable(seasonWeekly)}</div>` : ""}<div class="row row-cards">${weekCards(games)}</div>` : empty("calendar-week", "No games yet", "Scores show up here once week 1 starts.");
   if (tab === "playoffs") {
     const po = games.filter((g) => g.type !== "regular");
     content = po.length ? `<div class="row row-cards">${weekCards(po)}</div>` : empty("tournament", "Playoffs haven’t started", `They begin after week ${s.regularSeasonWeeks}.`, `<a class="btn" href="#/season/${s.year}/standings">See the standings</a>`);
@@ -644,7 +684,19 @@ function pageRecords() {
   const streak = (x) => [`<span class="fw-bold">${x.s.n}</span>`, who(x.m.id, "avatar-xs"), `<span class="small text-secondary">${x.s.from.year} week ${x.s.from.week} to ${x.s.to.year} week ${x.s.to.week}</span>`];
   const pickRow = (p) => [`<span class="fw-bold">${f1(p.started)}</span>`, `<span class="fw-medium">${esc(p.name)}</span> ${posBadge(p.pos)}`, `<span class="small">Round ${p.round}, ${p.year}</span>`, teamCell(p.teamKey)];
 
+  const tally = {};
+  for (const w of H.weekly) {
+    for (const x of w.low) (tally[x.managerId] ||= { lo: 0, hi: 0, worst: null }).lo += 1;
+    for (const x of w.high) (tally[x.managerId] ||= { lo: 0, hi: 0, worst: null }).hi += 1;
+  }
+  const weeksPlayed = (id) => H.weekly.filter((w) => H.finalGames.some((g) => g.year === w.year && g.week === w.week && g.type === "regular" && (g.a.managerId === id || g.b.managerId === id))).length;
+  const shotgunRows = Object.entries(tally).sort((a, b) => b[1].lo - a[1].lo || a[1].hi - b[1].hi)
+    .map(([id, t]) => [`<span class="text-nowrap">${who(id, "avatar-xs")}</span>`, `<span class="fw-bold">${t.lo}</span>`, t.hi, f0(weeksPlayed(id))]);
+  const shotgunBoard = table([{ label: "Manager" }, { label: `${icon("beer", "me-1")}Shotguns`, num: 1 }, { label: `${icon("crown", "me-1")}Top scores`, num: 1 }, { label: "Weeks played", num: 1 }], shotgunRows,
+    { title: "Shotgun leaderboard", sub: `Weeks as the league’s lowest scorer (and highest), all time. ${plural(H.weekly.length, "week")} so far.` });
+
   return header("Record book", { lead: "The best, worst and strangest moments in league history. Regular season and title bracket games only." }) + body(`
+    ${section("Shotgun of the week", shotgunBoard)}
     ${section("Single games", `<div class="row row-cards">
       ${card("Highest scores", "", ["Points", "Team", "Opponent", "Game"], R.highScores.map(sideRow))}
       ${card("Lowest scores", "", ["Points", "Team", "Opponent", "Game"], R.lowScores.map(sideRow))}
@@ -771,6 +823,13 @@ for (const ev of ["pointerout", "focusout"]) document.addEventListener(ev, (e) =
 // ---------- router ----------
 const TITLES = { whatif: "What if", "": "Home", seasons: "Seasons", season: "Season", managers: "Managers", manager: "Manager", stats: "Stats", records: "Record book", h2h: "Head to head", game: "Game" };
 
+// One analytics page view per page visited (not per live refresh). Routes are grouped by page
+// type ("/season/[year]/[tab]") so the dashboard can total them; the path keeps the details.
+const ROUTE_SHAPES = { season: "/season/[year]/[tab]", manager: "/manager/[id]", stats: "/stats/[group]", game: "/game/[id]", whatif: "/whatif/[year]" };
+function trackPageview(page, path) {
+  window.va?.("pageview", { route: ROUTE_SHAPES[page] || path || "/", path: path || "/" });
+}
+
 function route({ keepScroll = false } = {}) {
   if (!H) return;
   hideTip();
@@ -801,6 +860,7 @@ function route({ keepScroll = false } = {}) {
   const h1 = app.querySelector("h1")?.textContent.trim();
   document.title = `${page === "" ? "League history" : h1 || TITLES[page] || "League history"} · ${DATA.title}`;
   if (keepScroll) return;
+  trackPageview(page, path);
   // Back/Forward return to where you were; new pages start at the top.
   const y = history.state?.scrollY;
   window.scrollTo(0, typeof y === "number" ? y : 0);

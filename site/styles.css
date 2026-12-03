@@ -279,3 +279,8 @@ a, button, summary { touch-action: manipulation; }
 /* Keep absolutely positioned bits (screen reader text) inside a table's scroll box, so they can't widen the page. */
 .table-responsive { position: relative; }
 .navbar .nav-link-title { white-space: nowrap; }
+
+/* Shotgun of the week: a warm tint so it stands out from the crown card. */
+.card-shotgun { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); background: color-mix(in srgb, var(--accent) 6%, var(--tblr-bg-surface)); }
+.card-shotgun .eyebrow { color: var(--accent); }
+.hook { padding: 8px 12px; border-radius: 8px; background: color-mix(in srgb, var(--tblr-red) 10%, transparent); }
