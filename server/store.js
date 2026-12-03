@@ -52,7 +52,7 @@ export async function writeSeason(c, s, { sourceLeagueId }) {
 // The whole league, in the shape the front end uses.
 export async function readLeague(c) {
   const q = (sql) => c.query(sql).then((r) => r.rows);
-  const [seasons, teams, games, slots, remaining, picks, trades, items, managers, races] = await Promise.all([
+  const [seasons, teams, games, slots, remaining, picks, trades, items, managers, races, whatIfs] = await Promise.all([
     q("SELECT * FROM seasons ORDER BY year"),
     q("SELECT * FROM teams ORDER BY year, team_key"),
     q("SELECT * FROM games ORDER BY year, seq"),
@@ -63,6 +63,7 @@ export async function readLeague(c) {
     q("SELECT * FROM trade_items ORDER BY trade_id"),
     q("SELECT * FROM managers ORDER BY id"),
     q("SELECT year, result, computed_at FROM playoff_race"),
+    q("SELECT year, result FROM what_if"),
   ]);
   const by = (rows, k) => rows.reduce((m, r) => ((m[r[k]] ||= []).push(r), m), {});
   const teamsBy = by(teams, "year"), gamesBy = by(games, "year"), remBy = by(remaining, "year"), picksBy = by(picks, "year"), tradesBy = by(trades, "year");
@@ -96,5 +97,6 @@ export async function readLeague(c) {
     })),
     managers: managers.map((m) => ({ id: m.id, name: m.name, sleeper: m.sleeper_user_id, espn: m.espn_owner_id, confirmed: m.confirmed })),
     race: Object.fromEntries(races.map((r) => [r.year, { ...r.result, computedAt: r.computed_at }])),
+    whatIf: Object.fromEntries(whatIfs.map((r) => [r.year, r.result])),
   };
 }

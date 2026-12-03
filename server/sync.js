@@ -7,6 +7,7 @@ import { db, tx, config, getState, setState, bumpVersion, insertMany } from "./d
 import { fetchNflState, fetchPlayers, leagueChain, loadSeason } from "./sleeper.js";
 import { writeSeason, readLeague } from "./store.js";
 import { playoffRace } from "./race.js";
+import { whatIf } from "./whatif.js";
 import { buildHistory } from "../site/js/stats.js";
 
 const MIN = 60_000;
@@ -22,6 +23,9 @@ export async function syncIfStale({ force = false } = {}) {
   const last = await getState(pool, "last_sync");
   const mode = (await getState(pool, "mode"))?.value || "season";
   const age = last ? Date.now() - new Date(last.updated_at).getTime() : Infinity;
+  // A season without its "what if" numbers (new deploy, or an archive just reloaded) also needs a sync.
+  const missing = Number((await pool.query("SELECT count(*) AS n FROM seasons s LEFT JOIN what_if w USING (year) WHERE w.year IS NULL")).rows[0].n);
+  if (missing) force = true;
   if (!force && age < staleAfter(mode)) return { synced: false, mode };
 
   const c = await pool.connect();
@@ -101,6 +105,11 @@ async function runSync(c) {
       const race = playoffRace(s, (k) => H.teamIndex[k].team.stats);
       await t.query(`INSERT INTO playoff_race (year, result, computed_at) VALUES ($1, $2, now())
         ON CONFLICT (year) DO UPDATE SET result = EXCLUDED.result, computed_at = now()`, [s.year, JSON.stringify(race)]);
+    }
+    // What if: every season, from the stored games (cheap: about 20 ms a season).
+    for (const s of league.seasons) {
+      await t.query(`INSERT INTO what_if (year, result, computed_at) VALUES ($1, $2, now())
+        ON CONFLICT (year) DO UPDATE SET result = EXCLUDED.result, computed_at = now()`, [s.year, JSON.stringify(whatIf(s))]);
     }
     const live = current.some((s) => s.currentWeek > s.scoredThrough && s.remaining.some((g) => g.started && (g.aPts || g.bPts)));
     await setState(t, "mode", live ? "live" : current.length ? "season" : "offseason");

@@ -127,3 +127,9 @@ CREATE TABLE IF NOT EXISTS sync_state (
   value      text,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS what_if (           -- median/average game + random schedules, computed after each sync
+  year        int PRIMARY KEY REFERENCES seasons(year) ON DELETE CASCADE,
+  result      jsonb NOT NULL,
+  computed_at timestamptz NOT NULL DEFAULT now()
+);

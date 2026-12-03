@@ -323,6 +323,82 @@ app.addEventListener("toggle", (e) => {
   if (next !== location.hash) history.replaceState(history.state, "", next);
 }, true);
 
+// ---------- what if ----------
+// Computed on the server after every sync; see server/whatif.js.
+const pctText = (p) => p >= 1 ? "100%" : p <= 0 ? "0%" : p > 0.995 ? ">99%" : p < 0.005 ? "<1%" : `${Math.round(p * 100)}%`;
+const pctBar = (p) => `<div class="odds"><span class="odds-bar" aria-hidden="true"><span class="odds-fill" data-w="${(p * 100).toFixed(1)}"></span></span><span class="num fw-medium">${pctText(p)}</span></div>`;
+const recOf = (r) => rec(r.w, r.l, r.t);
+const winsText = (x) => (Number.isInteger(x) ? f0(x) : f1(x));
+function moveCell(d) {
+  if (!d) return `<span class="text-secondary" aria-hidden="true">–</span><span class="visually-hidden">no change</span>`;
+  const up = d > 0;
+  return `<span class="${up ? "text-green" : "text-red"} text-nowrap"><span aria-hidden="true">${icon(up ? "arrow-up" : "arrow-down")}${f0(Math.abs(d))}</span><span class="visually-hidden">${up ? "up" : "down"} ${f0(Math.abs(d))}</span></span>`;
+}
+const placeRange = (a, b) => (a === b ? ord(a) : `${ord(a)} to ${ord(b)}`);
+
+function whatIfSection(s, q) {
+  const W = DATA.whatIf?.[s.year];
+  if (!W || !W.weeks) return empty("arrows-shuffle", "Nothing to replay yet", "This fills in once the first week of games is final.");
+  const live = s.status !== "complete";
+  const through = live ? ` through week ${W.throughWeek}` : "";
+  const N = W.playoffTeams;
+  const cut = (rows, i) => { if (i + 1 === N && i + 1 < s.teams.length) rows.push({ cls: "cut-row", span: `<span class="cut-label">Playoff line</span>` }); };
+
+  // 1. Extra game against the median or the average.
+  const vs = q.get("vs") === "average" ? "average" : "median";
+  const E = W.extra[vs];
+  const keys = Object.keys(E).sort((a, b) => E[a].rank - E[b].rank);
+  const href = (v) => `#/season/${s.year}/whatif${v === "average" ? "?vs=average" : ""}`;
+  const switcher = `<div class="btn-group mb-3" role="group" aria-label="Extra game against">
+    <a class="btn ${vs === "median" ? "active" : ""}" href="${href("median")}" ${vs === "median" ? `aria-current="true"` : ""}>League median</a>
+    <a class="btn ${vs === "average" ? "active" : ""}" href="${href("average")}" ${vs === "average" ? `aria-current="true"` : ""}>League average</a></div>`;
+  const rows1 = [];
+  keys.forEach((k, i) => {
+    const e = E[k];
+    rows1.push([`<span class="text-nowrap">${e.rank} <span class="small">${moveCell(e.actualRank - e.rank)}</span></span>`, teamCell(k), `<span class="fw-medium">${recOf(e.combined)}</span>`, `${recOf(W.actual[k])} <span class="small text-secondary">${ord(e.actualRank)}</span>`, recOf(e.extra), f2(W.pf[k])]);
+    cut(rows1, i);
+  });
+  const moves = keys.map((k) => ({ k, d: E[k].actualRank - E[k].rank }));
+  const best = moves.reduce((a, b) => (b.d > a.d ? b : a)), worst = moves.reduce((a, b) => (b.d < a.d ? b : a));
+  const inOut = keys.filter((k) => (E[k].rank <= N) !== (E[k].actualRank <= N));
+  const summary1 = [
+    best.d > 0 ? `<strong translate="no">${esc(teamName(best.k))}</strong> gains the most, up ${plural(best.d, "spot")}.` : "",
+    worst.d < 0 ? `<strong translate="no">${esc(teamName(worst.k))}</strong> drops the most, down ${plural(-worst.d, "spot")}.` : "",
+    inOut.length ? `The playoff field changes: ${inOut.map((k) => `<span translate="no">${esc(teamName(k))}</span> ${E[k].rank <= N ? "gets in" : "drops out"}`).join(", ")}.` : "The same teams would be in the playoffs.",
+  ].filter(Boolean).join(" ");
+  const part1 = section(`What if everyone also played the league ${vs}?`,
+    switcher + `<p class="text-secondary">${summary1}</p>` +
+    table([{ label: "Rank", w1: 1 }, { label: "Team" }, { label: "Combined", num: 1 }, { label: "Actual", num: 1 }, { label: `Vs ${vs}`, num: 1 }, { label: "Points for", num: 1 }], rows1),
+    `Each week, every team gets a second result: a win for beating that week’s ${vs === "median" ? "median score (the middle of all scores)" : "average score"}, a loss for falling short.${live ? ` Records through week ${W.throughWeek}.` : ""} Ties broken by points for.`);
+
+  // 2. Random schedules.
+  const S = W.schedules;
+  const order = Object.keys(S).sort((a, b) => S[b].avgWins - S[a].avgWins || W.pf[b] - W.pf[a]);
+  const rows2 = [];
+  order.forEach((k, i) => {
+    const x = S[k];
+    rows2.push([i + 1, teamCell(k), `<span class="fw-medium">${winsText(x.avgWins)}–${winsText(x.avgLosses)}</span>`, recOf(W.actual[k]),
+      `<span class="${x.luck > 0.5 ? "text-green" : x.luck < -0.5 ? "text-red" : ""}">${signed(x.luck)}</span>`,
+      pctBar(x.playoffs), pctText(x.topSeed), placeRange(x.finish.p10, x.finish.p90)]);
+    cut(rows2, i);
+  });
+  const luckiest = order.reduce((a, b) => (S[b].luck > S[a].luck ? b : a)), unluckiest = order.reduce((a, b) => (S[b].luck < S[a].luck ? b : a));
+  const tile = (label, k, val, note) => `<div class="col-sm-6"><div class="card h-100"><div class="card-body">
+    <div class="text-secondary small mb-1">${label}</div><div class="fw-medium" translate="no">${esc(teamName(k))}</div>
+    <div class="small text-secondary">${mlink(teamMgr(k), "text-secondary")} · ${val} ${note}</div></div></div></div>`;
+  const tiles = `<div class="row row-cards mb-3">
+    ${tile("Easiest schedule", luckiest, `<span class="num text-green">${signed(S[luckiest].luck)}</span>`, `wins vs an average schedule; did this well or better in ${pctText(S[luckiest].atLeastActual)} of runs`)}
+    ${tile("Toughest schedule", unluckiest, `<span class="num text-red">${signed(S[unluckiest].luck)}</span>`, `wins vs an average schedule; did this well or better in ${pctText(S[unluckiest].atLeastActual)} of runs`)}</div>`;
+  const part2 = section(`${f0(W.sims)} random schedules`,
+    tiles + table([{ label: "Rank", w1: 1 }, { label: "Team" }, { label: "Average record", num: 1 }, { label: "Actual", num: 1 },
+      { label: "Schedule luck", num: 1, help: "Actual wins minus average wins across the random schedules. Positive means the real schedule helped." },
+      { label: "Made playoffs" }, { label: "Top seed", num: 1 }, { label: "Usual finish", num: 1, help: "The middle 80% of finishes across the random schedules." }], rows2, { sticky: true }) +
+    (live ? `<p class="text-secondary small mt-3">${icon("info-circle")} This replays the weeks already played. For each team’s chances in the games still to come, see the <a href="#/season/${s.year}/race">Playoff race</a>.</p>` : ""),
+    `Every team keeps its real weekly scores${through}; only the opponents change. The season was replayed ${f0(W.sims)} times with a random schedule each week. Ranked by average wins.`);
+
+  return part1 + part2;
+}
+
 function pageSeasons() {
   return header("Seasons", { lead: "Every season of the league, newest first." }) + body(`<div class="row row-cards">${[...H.seasons].reverse().map((s) => {
     const c = s.champion && H.teamIndex[s.champion];
@@ -385,6 +461,7 @@ function pageSeason(year, tab = "standings", q = new URLSearchParams()) {
       [...s.teams].sort((a, b) => b.stats.ppg - a.stats.ppg).map((t) => [teamCell(t.teamKey), ...keys.map((k) => metric(k).show(t.stats))]),
       { sticky: true, title: "Team stats", sub: "Hover or long press a column name for its definition, or see them all on the Stats page." });
   }
+  if (tab === "whatif") content = whatIfSection(s, q);
   if (tab === "weeks") content = games.length ? `<div class="row row-cards">${weekCards(games)}</div>` : empty("calendar-week", "No games yet", "Scores show up here once week 1 starts.");
   if (tab === "playoffs") {
     const po = games.filter((g) => g.type !== "regular");
@@ -407,7 +484,7 @@ function pageSeason(year, tab = "standings", q = new URLSearchParams()) {
       : empty("arrows-exchange", "No trades this season");
   }
 
-  const T = [["standings", "Standings", "list-numbers"], ...(s.status === "complete" ? [] : [["race", "Playoff race", "flag"]]), ["stats", "Stats and awards", "chart-dots"], ["weeks", "Weeks", "calendar-week"], ["playoffs", "Playoffs", "tournament"], ["draft", "Draft", "list-details"], ["trades", "Trades", "arrows-exchange"]];
+  const T = [["standings", "Standings", "list-numbers"], ...(s.status === "complete" ? [] : [["race", "Playoff race", "flag"]]), ["stats", "Stats and awards", "chart-dots"], ["whatif", "What if", "arrows-shuffle"], ["weeks", "Weeks", "calendar-week"], ["playoffs", "Playoffs", "tournament"], ["draft", "Draft", "list-details"], ["trades", "Trades", "arrows-exchange"]];
   return header(`${s.year} season`, {
     pretitle: `<a href="#/seasons">Seasons</a>`,
     lead: `${s.teams.length} teams · ${s.regularSeasonWeeks} week regular season · ${s.playoffTeams} team playoff · ${s.platform === "espn" ? "ESPN" : "Sleeper"}`,
@@ -758,7 +835,7 @@ async function refresh() {
     lastLoad = Date.now();
     if (next) {
       const first = !H;
-      const sameData = DATA && etag && JSON.stringify(next.seasons) === JSON.stringify(DATA.seasons) && JSON.stringify(next.race) === JSON.stringify(DATA.race);
+      const sameData = DATA && etag && JSON.stringify(next.seasons) === JSON.stringify(DATA.seasons) && JSON.stringify(next.race) === JSON.stringify(DATA.race) && JSON.stringify(next.whatIf) === JSON.stringify(DATA.whatIf);
       DATA = next;
       document.getElementById("brand-name").textContent = DATA.title;
       if (!sameData) {

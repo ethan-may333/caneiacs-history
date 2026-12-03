@@ -32,7 +32,7 @@ export async function handleLeague({ ifNoneMatch } = {}) {
       ...league,
     });
     // Hash only the league data, so a sync that changed nothing still matches the browser's copy.
-    const etag = `"${crypto.createHash("sha1").update(JSON.stringify(league.seasons)).update(JSON.stringify(league.race)).update(String(syncError)).digest("base64url")}"`;
+    const etag = `"${crypto.createHash("sha1").update(JSON.stringify(league.seasons)).update(JSON.stringify(league.race)).update(JSON.stringify(league.whatIf)).update(String(syncError)).digest("base64url")}"`;
     cached = { version: key, body, etag };
   }
   const headers = {

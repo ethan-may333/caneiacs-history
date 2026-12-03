@@ -129,6 +129,19 @@ Leaders need at least 10 regular season games (`MIN_GAMES` in `app.js`).
 Seeding follows this league's Sleeper settings: record, then points for, with no divisions and no median game.
 If those settings change, update `playoffRace` in `server/race.js`.
 
+## What if
+
+Each season's **What if** tab (computed by `server/whatif.js` after every sync and stored in the `what_if` table):
+
+- **Extra game against the league median or average:** every week each team also "plays" that week's median
+  (or average) score: a win for beating it, a loss for falling short. Shows the re-ranked standings, how far each
+  team moves, and who would be in or out of the playoffs.
+- **1,000 random schedules:** every team keeps its real weekly scores, but each week's opponents are drawn at
+  random. Shows average record, schedule luck (actual wins minus average), playoff and top seed odds, and the
+  usual range of finishes. The random seed is fixed per season, so the numbers don't change between visits.
+
+Both use only final regular season weeks, so during the season they cover the weeks played so far.
+
 ## Design rules
 
 The UI follows the Vercel Web Interface Guidelines, the UNICEF UX/UI guidelines and the elayadesign skills.

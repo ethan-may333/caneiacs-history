@@ -275,3 +275,6 @@ a, button, summary { touch-action: manipulation; }
   .race-tile .ti { display: none; }
 }
 .sticky-first .cut-row td:first-child { position: static; background: var(--tblr-primary-lt); }
+
+/* Keep absolutely positioned bits (screen reader text) inside a table's scroll box, so they can't widen the page. */
+.table-responsive { position: relative; }
