@@ -5,6 +5,9 @@ playoffs, draft, trades), manager pages, a head-to-head grid, a record book, sta
 The UI uses [Tabler](https://github.com/tabler/tabler) (MIT), vendored in `site/vendor/` so nothing loads from a CDN.
 It is built for phones first (iPhone Safari/Chrome) and can be added to the home screen.
 
+> This repository is public to read, but it isn't open to contributions: issues and pull requests are turned
+> off. No license is granted, so all rights are reserved.
+
 ## How it fits together
 
 ```
