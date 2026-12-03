@@ -14,9 +14,10 @@
 
 const SIMS = 20000;
 const MAX_EXACT_GAMES = 18;       // 2^18 outcomes is still quick
-const SHRINK_GAMES = 3;           // pull each team's scoring average toward the league average
+const SHRINK_GAMES = 5;           // pull each team's scoring average toward the league average
 
-export function playoffRace(season, statsByTeam) {
+// opts.oddsOnly skips clinch scenarios (used for the week by week history, where only the odds matter).
+export function playoffRace(season, statsByTeam, { sims: SIMS_N = SIMS, oddsOnly = false } = {}) {
   const N = season.playoffTeams || 6;
   const BYES = N === 6 ? 2 : N === 4 ? 0 : Math.max(0, 2 ** Math.ceil(Math.log2(N)) - N);
   const teams = season.teams.map((t) => {
@@ -39,7 +40,7 @@ export function playoffRace(season, statsByTeam) {
 
   // ---------- exact ----------
   let exact = null;
-  if (G && G <= MAX_EXACT_GAMES) exact = enumerate(teams, games, N, BYES, projPF);
+  if (G && !oddsOnly && G <= MAX_EXACT_GAMES) exact = enumerate(teams, games, N, BYES, projPF);
   const status = teams.map((t, i) => {
     if (!G) return null;
     if (exact) return { clinched: exact.clinch[i], bye: exact.clinchBye[i], out: exact.out[i] };
@@ -55,8 +56,11 @@ export function playoffRace(season, statsByTeam) {
     const m = t.scores.reduce((a, b) => a + b, 0) / (t.scores.length || 1);
     return t.scores.map((x) => x - m);
   });
-  const sigma = resid.length > 5 ? Math.sqrt(resid.reduce((a, x) => a + x * x, 0) / (resid.length - 1)) : 25;
-  const made = new Float64Array(T), byes = new Float64Array(T);
+  // Pooled spread of scores around each team's own average, steadied early in the season by
+  // a prior of 25 points (worth 10 games), since one or two games per team say little.
+  const df = Math.max(0, resid.length - teams.filter((t) => t.scores.length).length);
+  const sigma = Math.sqrt((resid.reduce((a, x) => a + x * x, 0) + 25 * 25 * 10) / (df + 10));
+  const made = new Float64Array(T), byes = new Float64Array(T), titles = new Float64Array(T), finals = new Float64Array(T);
   const seeds = teams.map(() => new Float64Array(T));
   // made[i] split by each of this week's game results: cond[i][k][0] = made when game k's "a" side won.
   const cond = teams.map(() => thisWeek.map(() => [0, 0]));
@@ -66,7 +70,9 @@ export function playoffRace(season, statsByTeam) {
   const aWon = new Uint8Array(G);
   const order = teams.map((_, i) => i);
 
-  for (let s = 0; s < (G ? SIMS : 1); s++) {
+  const playGame = (i, j) => (mu[i] + sigma * gauss(rand) >= mu[j] + sigma * gauss(rand) ? i : j);
+  const runs = T ? SIMS_N : 0;
+  for (let s = 0; s < runs; s++) {
     for (let i = 0; i < T; i++) { w2[i] = teams[i].w2; pf[i] = teams[i].pf; }
     for (let k = 0; k < G; k++) {
       const g = games[k];
@@ -81,13 +87,20 @@ export function playoffRace(season, statsByTeam) {
       if (r < N) made[i] += 1;
       if (r < BYES) byes[i] += 1;
     }
+    const [champ, runnerUp] = bracket(order, N, BYES, playGame);
+    titles[champ] += 1; finals[champ] += 1; finals[runnerUp] += 1;
     thisWeek.forEach((g, k) => {
       const o = aWon[g.gi] ? 0 : 1;
       outcomeCount[k][o] += 1;
       for (let r = 0; r < N; r++) cond[order[r]][k][o] += 1;
     });
   }
-  const sims = G ? SIMS : 1;
+  const sims = runs || 1;
+  // Strength of the remaining schedule: the average scoring of the opponents still to play.
+  const sosOf = (i) => {
+    const opp = games.filter((g) => g.ai === i || g.bi === i).map((g) => mu[g.ai === i ? g.bi : g.ai]);
+    return opp.length ? opp.reduce((a, b) => a + b, 0) / opp.length : null;
+  };
 
   // ---------- per-team result ----------
   const nameOf = (i) => teams[i].name;
@@ -99,13 +112,14 @@ export function playoffRace(season, statsByTeam) {
     if (st?.bye) bye = 1;
     const out = {
       teamKey: t.key, odds, byeOdds: bye, seedOdds: Array.from(seeds[i], (c) => c / sims),
+      titleOdds: st?.out ? 0 : titles[i] / sims, finalOdds: st?.out ? 0 : finals[i] / sims, mu: mu[i], sos: sosOf(i),
       clinched: G ? !!st.clinched : null, clinchedBye: G ? !!st.bye : null, eliminated: G ? !!st.out : null,
       schedule: games.filter((g) => g.ai === i || g.bi === i).map((g) => ({
         week: g.week, opp: g.ai === i ? g.b : g.a, started: g.started,
         myPts: g.ai === i ? g.aPts : g.bPts, oppPts: g.ai === i ? g.bPts : g.aPts,
       })),
     };
-    if (!G || st.clinched || st.out) return out;
+    if (!G || oddsOnly || st.clinched || st.out) return out;
 
     // This week: odds with a win or a loss, and which other games to root for.
     const mine = thisWeek.findIndex((g) => g.ai === i || g.bi === i);
@@ -132,7 +146,34 @@ export function playoffRace(season, statsByTeam) {
     N, BYES, sims, method: exact ? "exact" : "bounds", nextWeek, gamesLeft: G,
     weeksLeft: [...new Set(games.map((g) => g.week))], teams: result,
     sigma, leagueMean,
+    // Next week's games: expected scores and how often each side won in the simulations.
+    matchups: thisWeek.map((g, k) => ({ a: g.a, b: g.b, aMu: mu[g.ai], bMu: mu[g.bi], aWin: outcomeCount[k][0] / sims })),
   };
+}
+
+// One playoff bracket from a final seeding (order[0] is the 1 seed). Byes go to the top
+// seeds; each round the best seed left plays the worst, as Sleeper's default bracket does
+// for 4 and 6 team playoffs. Returns [champion, runner-up].
+function bracket(order, N, BYES, play) {
+  let alive = order.slice(0, Math.min(N, order.length));
+  if (alive.length < 2) return [alive[0] ?? 0, alive[0] ?? 0];
+  // Round 1: seeds without a bye play high vs low.
+  const bye = alive.slice(0, BYES), rest = alive.slice(BYES);
+  const r1 = [];
+  for (let i = 0; i < rest.length / 2; i++) r1.push(play(rest[i], rest[rest.length - 1 - i]));
+  if (BYES === 2 && r1.length === 2) {
+    // 6 teams: 1 seed plays the 4/5 winner, 2 seed the 3/6 winner.
+    alive = [play(bye[0], r1[1]), play(bye[1], r1[0])];
+  } else {
+    alive = [...bye, ...r1].sort((x, y) => order.indexOf(x) - order.indexOf(y));
+    while (alive.length > 2) {
+      const next = [];
+      for (let i = 0; i < alive.length / 2; i++) next.push(play(alive[i], alive[alive.length - 1 - i]));
+      alive = next.sort((x, y) => order.indexOf(x) - order.indexOf(y));
+    }
+  }
+  const champ = play(alive[0], alive[1]);
+  return [champ, champ === alive[0] ? alive[1] : alive[0]];
 }
 
 // Every outcome of the remaining games. For each one, record per team whether it is

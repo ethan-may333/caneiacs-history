@@ -25,6 +25,32 @@ export async function fetchPlayers() {
 
 export const fetchNflState = () => getJson(`${API}/state/nfl`).catch(() => null);
 
+// Sleeper's projections for one week (an unofficial endpoint, so callers treat failure as
+// "no projections"). Points use the league's own scoring settings; kickers use Sleeper's
+// PPR number because the projection has no field goal distances. Returns [[id, pts, team]].
+export async function fetchProjections(year, week, scoring) {
+  const pos = ["QB", "RB", "WR", "TE", "K", "DEF"].map((p) => `position%5B%5D=${p}`).join("&");
+  const list = await getJson(`https://api.sleeper.app/projections/nfl/${year}/${week}?season_type=regular&${pos}`);
+  const out = [];
+  for (const r of list) {
+    const st = r.stats || {};
+    const p = r.player?.position;
+    if (!r.player_id || !POSITIONS.has(p)) continue;
+    let pts = 0;
+    if (p === "K") pts = st.pts_ppr || 0;
+    else for (const [k, v] of Object.entries(st)) if (scoring[k] != null && typeof v === "number") pts += v * scoring[k];
+    if (pts <= 0) continue;
+    out.push([r.player_id, round2(pts), r.team || ""]);
+  }
+  return out;
+}
+
+// NFL games for a season with their status (pre_game, in_game, complete). Unofficial too.
+export async function fetchNflSchedule(year) {
+  const list = await getJson(`https://api.sleeper.app/schedule/nfl/regular/${year}`);
+  return list.map((g) => ({ week: g.week, home: g.home, away: g.away, status: g.status }));
+}
+
 // Player ids a set of raw seasons refers to, so sync can tell if the players table is missing anyone.
 function playerInfo(players, id) {
   const p = players[id];
@@ -198,10 +224,10 @@ function pts(s, f) {
 function side(row, key, players) {
   const starters = new Set(row.starters || []);
   const lineup = (row.starters || []).filter((id) => id !== "0").map((id, i) => ({
-    ...playerInfo(players, id), pts: row.starters_points?.[i] ?? row.players_points?.[id] ?? 0, starter: true,
+    id, ...playerInfo(players, id), pts: row.starters_points?.[i] ?? row.players_points?.[id] ?? 0, starter: true,
   }));
   for (const id of row.players || []) {
-    if (!starters.has(id)) lineup.push({ ...playerInfo(players, id), pts: row.players_points?.[id] ?? 0, starter: false });
+    if (!starters.has(id)) lineup.push({ id, ...playerInfo(players, id), pts: row.players_points?.[id] ?? 0, starter: false });
   }
   lineup.sort((x, y) => (y.starter - x.starter) || (y.pts - x.pts));
   return { teamKey: key(row.roster_id), score: round2(row.custom_points ?? row.points ?? 0), lineup };

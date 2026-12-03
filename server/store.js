@@ -27,10 +27,10 @@ export async function writeSeason(c, s, { sourceLeagueId }) {
     const slots = [];
     s.games.forEach((g, i) => {
       for (const side of [g.a, g.b]) {
-        (side.lineup || []).forEach((p, slot) => slots.push([idBySeq[i], side.teamKey, slot, p.name, p.pos, p.nfl || "", p.pts, !!p.starter]));
+        (side.lineup || []).forEach((p, slot) => slots.push([idBySeq[i], side.teamKey, slot, p.name, p.pos, p.nfl || "", p.pts, !!p.starter, p.id || null]));
       }
     });
-    if (slots.length) await insertMany(c, "lineup_slots", ["game_id", "team_key", "slot", "name", "pos", "nfl_team", "pts", "starter"], slots);
+    if (slots.length) await insertMany(c, "lineup_slots", ["game_id", "team_key", "slot", "name", "pos", "nfl_team", "pts", "starter", "player_id"], slots);
   }
 
   if (s.remaining?.length) {
@@ -52,11 +52,16 @@ export async function writeSeason(c, s, { sourceLeagueId }) {
 // The whole league, in the shape the front end uses.
 export async function readLeague(c) {
   const q = (sql) => c.query(sql).then((r) => r.rows);
-  const [seasons, teams, games, slots, remaining, picks, trades, items, managers, races, whatIfs] = await Promise.all([
+  const [seasons, teams, games, slots, remaining, picks, trades, items, managers, races, whatIfs, history, lives] = await Promise.all([
     q("SELECT * FROM seasons ORDER BY year"),
     q("SELECT * FROM teams ORDER BY year, team_key"),
     q("SELECT * FROM games ORDER BY year, seq"),
-    q("SELECT * FROM lineup_slots ORDER BY game_id, team_key, slot"),
+    // The player's NFL team that week comes from the projections when there are some; the
+    // players table only knows his team today.
+    q(`SELECT l.*, p.pts AS proj, NULLIF(p.nfl_team, '') AS week_team FROM lineup_slots l
+       JOIN games g ON g.id = l.game_id
+       LEFT JOIN projections p ON p.year = g.year AND p.week = g.week AND p.player_id = l.player_id
+       ORDER BY l.game_id, l.team_key, l.slot`),
     q("SELECT * FROM schedule_remaining ORDER BY year, week, a_team"),
     q("SELECT * FROM draft_picks ORDER BY year, overall"),
     q("SELECT * FROM trades ORDER BY year, seq"),
@@ -64,13 +69,20 @@ export async function readLeague(c) {
     q("SELECT * FROM managers ORDER BY id"),
     q("SELECT year, result, computed_at FROM playoff_race"),
     q("SELECT year, result FROM what_if"),
+    q("SELECT year, week, result FROM race_history ORDER BY year, week"),
+    q("SELECT year, result FROM live_week"),
   ]);
   const by = (rows, k) => rows.reduce((m, r) => ((m[r[k]] ||= []).push(r), m), {});
   const teamsBy = by(teams, "year"), gamesBy = by(games, "year"), remBy = by(remaining, "year"), picksBy = by(picks, "year"), tradesBy = by(trades, "year");
   const slotsBy = by(slots, "game_id"), itemsBy = by(items, "trade_id");
 
   const lineup = (gameId, teamKey) => (slotsBy[gameId] || []).filter((p) => p.team_key === teamKey)
-    .map((p) => ({ name: p.name, pos: p.pos, nfl: p.nfl_team, pts: p.pts, starter: p.starter }));
+    .map((p) => {
+      const out = { name: p.name, pos: p.pos, nfl: p.week_team || p.nfl_team, pts: p.pts, starter: p.starter };
+      if (p.player_id) out.id = p.player_id;
+      if (p.proj != null) out.proj = p.proj;
+      return out;
+    });
 
   return {
     seasons: seasons.map((s) => ({
@@ -98,5 +110,7 @@ export async function readLeague(c) {
     managers: managers.map((m) => ({ id: m.id, name: m.name, sleeper: m.sleeper_user_id, espn: m.espn_owner_id, confirmed: m.confirmed })),
     race: Object.fromEntries(races.map((r) => [r.year, { ...r.result, computedAt: r.computed_at }])),
     whatIf: Object.fromEntries(whatIfs.map((r) => [r.year, r.result])),
+    raceHistory: history.reduce((m, r) => ((m[r.year] ||= {})[r.week] = r.result, m), {}),
+    live: Object.fromEntries(lives.map((r) => [r.year, r.result])),
   };
 }

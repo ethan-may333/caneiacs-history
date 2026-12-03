@@ -133,3 +133,37 @@ CREATE TABLE IF NOT EXISTS what_if (           -- median/average game + random s
   result      jsonb NOT NULL,
   computed_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE lineup_slots ADD COLUMN IF NOT EXISTS player_id text;
+
+-- Sleeper's weekly projections (unofficial), kept for every week a Sleeper season has played.
+-- Not tied to seasons: a season is rewritten on every sync, these are fetched once a week.
+CREATE TABLE IF NOT EXISTS projections (
+  year      int NOT NULL,
+  week      int NOT NULL,
+  player_id text NOT NULL,
+  pts       numeric(6,2) NOT NULL,
+  nfl_team  text NOT NULL DEFAULT '',
+  PRIMARY KEY (year, week, player_id)
+);
+CREATE TABLE IF NOT EXISTS projection_weeks (
+  year       int NOT NULL,
+  week       int NOT NULL,
+  fetched_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (year, week)
+);
+
+-- Playoff, bye and title odds as they stood after each regular season week.
+CREATE TABLE IF NOT EXISTS race_history (
+  year   int NOT NULL,
+  week   int NOT NULL,
+  result jsonb NOT NULL,
+  PRIMARY KEY (year, week)
+);
+
+-- The week being played: projected and live win chances, and the shotgun forecast.
+CREATE TABLE IF NOT EXISTS live_week (
+  year        int PRIMARY KEY,
+  result      jsonb NOT NULL,
+  computed_at timestamptz NOT NULL DEFAULT now()
+);

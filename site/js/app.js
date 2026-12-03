@@ -1,5 +1,7 @@
 import { buildHistory, headToHead, records, rivalries, margin, POSITIONS } from "./stats.js";
 import { GROUPS, METRICS, TRAITS, metric, inGroup, rankOf, f0, f1, f2, signed, pct, share, rec, ord } from "./metrics.js";
+import * as I from "./insights.js";
+import { sparkline, lineChart, scatter, heatStep } from "./charts.js";
 
 const app = document.getElementById("main");
 const MIN_GAMES = 10; // regular season games needed to lead a rate stat
@@ -25,7 +27,8 @@ const avatar = (m, size = "") => m.avatar
   ? `<img class="avatar ${size} rounded-circle" src="${esc(m.avatar)}" alt="" width="40" height="40" loading="lazy">`
   : `<span class="avatar ${size} rounded-circle" aria-hidden="true">${initials(m.name)}</span>`;
 const who = (id, size = "avatar-sm") => `<span class="d-inline-flex align-items-center gap-2">${avatar(mgr(id), size)}${mlink(id, "text-reset fw-medium")}</span>`;
-const teamCell = (teamKey) => `<div class="fw-medium" translate="no">${esc(teamName(teamKey))}</div><div class="small text-secondary">${mlink(teamMgr(teamKey), "text-secondary")}</div>`;
+const rankTeam = (n, teamKey) => `<div class="d-flex gap-2 align-items-start"><span class="num text-secondary rank-n">${n}</span><div class="min-w-0">${teamCell(teamKey)}</div></div>`;
+const teamCell = (teamKey) => `<div class="fw-medium team-name" translate="no">${esc(teamName(teamKey))}</div><div class="small text-secondary">${mlink(teamMgr(teamKey), "text-secondary")}</div>`;
 const notStarted = (g) => !g.final && g.a.score === 0 && g.b.score === 0;
 const statusBadge = (g) => (g.final ? "" : notStarted(g) ? `<span class="badge bg-secondary-lt ms-1">Not started</span>` : `<span class="badge bg-red-lt ms-1">${icon("broadcast", "me-1")}Live</span>`)
   + (g.type === "playoff" ? `<span class="badge bg-yellow-lt ms-1">Playoffs</span>` : g.type === "consolation" ? `<span class="badge bg-secondary-lt ms-1">Consolation</span>` : "");
@@ -77,8 +80,36 @@ const empty = (ic, title, sub = "", action = "") => `<div class="card"><div clas
   ${action ? `<div class="empty-action">${action}</div>` : ""}</div></div></div>`;
 
 function tabs(items, active) {
-  return `<nav class="mb-4" aria-label="Sections"><ul class="nav nav-segmented-wrap">${items.map(([key, label, ic, href]) =>
+  return `<nav class="mb-4 tabs-scroll" aria-label="Sections"><ul class="nav nav-segmented-wrap">${items.map(([key, label, ic, href]) =>
     `<li><a class="seg-link ${key === active ? "active" : ""}" ${key === active ? `aria-current="page"` : ""} href="${href}">${icon(ic)}<span>${label}</span></a></li>`).join("")}</ul></nav>`;
+}
+
+// A smaller switch between views inside one tab. items: [[key, label, href]].
+function viewSwitch(items, active, label = "View") {
+  return `<nav class="view-switch" aria-label="${esc(label)}">${items.map(([k, l, href]) =>
+    `<a href="${href}" class="${k === active ? "active" : ""}" ${k === active ? `aria-current="true"` : ""}>${l}</a>`).join("")}</nav>`;
+}
+// Keep other query params when switching one.
+const withQ = (base, q, changes) => {
+  const n = new URLSearchParams(q);
+  for (const [k, v] of Object.entries(changes)) { if (v == null || v === "") n.delete(k); else n.set(k, v); }
+  const qs = n.toString();
+  return `${base}${qs ? `?${qs}` : ""}`;
+};
+const tipAttr = (s) => esc(s);
+
+// Playoff odds after each final week of a season, as a sparkline (from the stored history).
+function oddsTrend(year, teamKey, field = "odds") {
+  const hist = DATA.raceHistory?.[year];
+  if (!hist) return `<span class="text-secondary">–</span>`;
+  const weeks = Object.keys(hist).map(Number).sort((a, b) => a - b);
+  const vals = weeks.map((w) => hist[w][teamKey]?.[field] ?? null);
+  if (vals.filter((v) => v != null).length < 2) return `<span class="text-secondary">–</span>`;
+  const detail = weeks.map((w, i) => `Wk ${w}: ${pctText(vals[i] ?? 0)}`);
+  const lines = detail.length > 8 ? [...detail.slice(0, 3), "…", ...detail.slice(-4)] : detail;
+  const word = field === "title" ? "Title odds" : "Playoff odds";
+  return sparkline(vals, { label: tipAttr(`${word} by week for ${teamName(teamKey)}: ${detail.join(", ")}`),
+    tip: tipAttr(`${pctText(vals.at(-1) ?? 0)} after week ${weeks.at(-1)}|${word}, ${teamName(teamKey)}\n${lines.join("\n")}`) });
 }
 
 // ---------- charts ----------
@@ -156,13 +187,69 @@ function weekAwards(w, { live = null, link = true } = {}) {
   return `<div class="row row-cards">
     ${card("card-shotgun", "beer", "Shotgun of the week", lo, `<p class="text-secondary small mt-3 mb-0">${lo.length > 1 ? "Tied for the lowest score in the league. Both shotgun a beer." : "Lowest score in the league. Time to shotgun a beer."}</p>${hook}`)}
     ${card("", "crown", "Top score of the week", hi, `<p class="text-secondary small mt-3 mb-0">Highest score in the league${hi.length > 1 ? " (tied)" : ""}.</p>`)}
-  </div>${link ? `<div class="mt-3"><a href="#/season/${w.year}/weeks" class="fw-medium">Every week’s shotgun and top score ${icon("arrow-right")}</a></div>` : ""}`;
+  </div>${link ? `<div class="mt-3"><a href="#/season/${w.year}/weeks?w=${w.week}" class="fw-medium">Full week ${w.week} recap ${icon("arrow-right")}</a></div>` : ""}`;
 }
 
 function shotgunTable(list) {
   return table([{ label: "Week", num: 1, w1: 1 }, { label: `${icon("beer", "me-1")}Shotgun of the week` }, { label: "Points", num: 1 }, { label: `${icon("crown", "me-1")}Top score` }, { label: "Points", num: 1 }],
     [...list].reverse().map((w) => [w.week, sidesCell(w.low), `<span class="fw-medium">${f2(w.low[0].score)}</span>`, sidesCell(w.high), `<span class="fw-medium">${f2(w.high[0].score)}</span>`]),
     { title: "Shotgun of the week", sub: "The lowest scorer each week shotguns a beer. Final regular season weeks; newest first." });
+}
+
+// ---------- this week: preview, live win chances, shotgun forecast ----------
+function weekNow(s) {
+  if (!s) return null;
+  const L = DATA.live?.[s.year], R = DATA.race?.[s.year];
+  if (L?.games?.length) return { week: L.week, started: L.started, source: L.source, games: L.games, shotgun: L.shotgun };
+  if (R?.matchups?.length) return { week: R.nextWeek, started: false, source: "season", shotgun: null,
+    games: R.matchups.map((m) => ({ a: m.a, b: m.b, aProj: m.aMu, bProj: m.bMu, aWin: m.aWin, type: "regular" })) };
+  return null;
+}
+
+function seriesText(aKey, bKey) {
+  const a = teamMgr(aKey), b = teamMgr(bKey);
+  const h = headToHead(H, a, b);
+  if (!h.games.length) return "First meeting";
+  if (h.w === h.l) return `All time ${rec(h.w, h.l, h.t)}`;
+  const lead = h.w > h.l ? a : b;
+  return `${nm(mgr(lead).name)} leads ${rec(Math.max(h.w, h.l), Math.min(h.w, h.l), h.t)}`;
+}
+
+function matchupRow(g, started) {
+  const live = started && !g.final && (g.aPts || g.bPts);
+  const aw = g.aWin, bw = 1 - g.aWin;
+  const sideHtml = (k, pts, proj, left, cls) => `<div class="min-w-0 ${cls}">
+      <div class="fw-medium text-truncate" translate="no">${esc(teamName(k))}</div>
+      <div class="small text-secondary text-truncate" translate="no">${esc(mgr(teamMgr(k)).name)}</div>
+      <div class="proj mt-1">${f2(started ? pts : proj)}</div>
+      ${g.final ? `<div class="small text-secondary">Final</div>` : started ? `<div class="small text-secondary">Proj ${f1(proj)}${left != null ? ` · ${left} left` : ""}</div>` : ""}</div>`;
+  return `<div class="matchup">
+    ${sideHtml(g.a, g.aPts, g.aProj, g.aLeft, "")}
+    <div class="vs">${live ? `<span class="badge bg-red-lt">${icon("broadcast", "me-1")}Live</span>` : "vs"}</div>
+    ${sideHtml(g.b, g.bPts, g.bProj, g.bLeft, "side-b")}
+    <div class="bar" role="img" aria-label="${esc(`${teamName(g.a)} ${pctText(aw)} to win, ${teamName(g.b)} ${pctText(bw)}`)}"><span class="a" data-w="${(aw * 100).toFixed(1)}"></span><span class="b" data-w="${(bw * 100).toFixed(1)}"></span></div>
+    <div class="meta"><span class="num fw-medium text-body">${pctText(aw)}</span><span class="text-center">${seriesText(g.a, g.b)}</span><span class="num fw-medium text-body">${pctText(bw)}</span></div>
+  </div>`;
+}
+
+function thisWeekSection(s) {
+  const W = weekNow(s);
+  if (!W) return "";
+  const order = [...W.games].sort((x, y) => (x.type === "regular" ? 0 : 1) - (y.type === "regular" ? 0 : 1) || Math.abs(0.5 - x.aWin) - Math.abs(0.5 - y.aWin));
+  let watch = "";
+  if (W.shotgun) {
+    const list = Object.entries(W.shotgun).sort((a, b) => b[1].low - a[1].low).slice(0, 3);
+    const top = Object.entries(W.shotgun).sort((a, b) => b[1].top - a[1].top)[0];
+    watch = `<div class="card-body border-top">
+      <div class="d-flex flex-wrap align-items-center gap-2 mb-2"><span class="eyebrow">${icon("beer")} Shotgun watch</span><span class="small text-secondary">Chance of the lowest score this week</span></div>
+      <div class="chips">${list.map(([k, v]) => `<span class="chip"><span translate="no">${esc(teamName(k))}</span><span class="num">${pctText(v.low)}</span></span>`).join("")}</div>
+      ${top ? `<div class="small text-secondary mt-2">${icon("crown")} Favorite for the top score: <span translate="no" class="fw-medium text-body">${esc(teamName(top[0]))}</span> (${pctText(top[1].top)})</div>` : ""}</div>`;
+  }
+  const how = W.source === "projections"
+    ? `Projected scores use Sleeper’s player projections${W.started ? " for the players still to play, added to points already scored" : ""}. Win chances update while games are on.`
+    : "Expected scores come from each team’s scoring this season.";
+  return section(W.started ? `Week ${W.week}, live` : `Week ${W.week} preview`,
+    `<div class="card"><div>${order.map((g) => matchupRow(g, W.started)).join("")}</div>${watch}</div>`, how);
 }
 
 function pageHome() {
@@ -209,6 +296,7 @@ function pageHome() {
   };
 
   return header(esc(DATA.title), { pretitle: "League history", lead: `${plural(H.seasons.length, "season")} · ${plural(H.finalGames.length, "game")} played · ${plural(Object.keys(H.managers).length, "manager")} since ${H.seasons[0].year}` }) + body(`
+    ${thisWeekSection(current)}
     ${H.weekly.length ? (() => { const w = H.weekly.at(-1); return section(`Week ${w.week}: shotgun and top score`, weekAwards(w, { live: onTheHook(current) })); })() : ""}
     ${section("Champions", `<div class="row row-cards">${cards.join("")}</div>`)}
     ${current ? (current.remaining.length
@@ -235,13 +323,14 @@ function standingsTable(s) {
     const st = t.stats;
     const place = complete ? (t.finalRank === 1 ? `${icon("trophy", "text-yellow")}<span class="visually-hidden">1st</span>` : ord(t.finalRank)) : i + 1;
     out.push([place, teamCell(t.teamKey), rec(st.w, st.l, st.t), f2(st.pf), pct(st.apPct),
-      `<span class="${st.luck > 0.5 ? "text-green" : st.luck < -0.5 ? "text-red" : ""}">${signed(st.luck)}</span>`, ...(complete ? [t.seed ?? "–"] : [])]);
+      `<span class="${st.luck > 0.5 ? "text-green" : st.luck < -0.5 ? "text-red" : ""}">${signed(st.luck)}</span>`, oddsTrend(s.year, t.teamKey), ...(complete ? [t.seed ?? "–"] : [])]);
     if (!complete && i + 1 === s.playoffTeams && i + 1 < rows.length) {
       out.push({ cls: "cut-row", span: `<span class="cut-label">Playoff line</span>` });
     }
   });
   const cols = [{ label: complete ? "Finish" : "Rank", w1: 1 }, { label: "Team" }, { label: "Record", num: 1 }, { label: "Points for", num: 1 },
-    { label: "All play %", num: 1, help: metric("apPct").help }, { label: "Luck", num: 1, help: metric("luck").help }, ...(complete ? [{ label: "Seed", num: 1 }] : [])];
+    { label: "All play %", num: 1, help: metric("apPct").help }, { label: "Luck", num: 1, help: metric("luck").help },
+    { label: "Playoff odds by week", help: "How each team’s playoff chances moved after every regular season week. Hover or tap for the numbers." }, ...(complete ? [{ label: "Seed", num: 1 }] : [])];
   return table(cols, out.map((r) => (r.cells ? { ...r, cells: r.cells.slice(0, cols.length) } : r)));
 }
 
@@ -263,10 +352,39 @@ function raceTable(s) {
   const rows = [];
   byStanding(s).forEach((t, i) => {
     const r = R.teams.find((x) => x.teamKey === t.teamKey);
-    rows.push([i + 1, teamCell(t.teamKey), rec(t.stats.w, t.stats.l, t.stats.t), f2(t.stats.pf), oddsCell(r), raceBadge(r)]);
+    rows.push([rankTeam(i + 1, t.teamKey), rec(t.stats.w, t.stats.l, t.stats.t), oddsCell(r), `<span class="fw-medium">${pctText(r.titleOdds ?? 0)}</span>`, oddsTrend(s.year, t.teamKey), raceBadge(r)]);
     if (i + 1 === R.N && i + 1 < s.teams.length) rows.push({ cls: "cut-row", span: `<span class="cut-label">Playoff line</span>` });
   });
-  return table([{ label: "Rank", w1: 1 }, { label: "Team" }, { label: "Record", num: 1 }, { label: "Points for", num: 1 }, { label: "Playoff odds" }, { label: "Status" }], rows, { sticky: true });
+  return table([{ label: "Team" }, { label: "Record", num: 1 }, { label: "Playoff odds" },
+    { label: "Title", num: 1, help: "Chance to win the championship: the rest of the season and the playoff bracket simulated with each team’s scoring." },
+    { label: "By week", help: "Playoff odds after each week. Hover or tap for the numbers." }, { label: "Status" }], rows, { sticky: true });
+}
+
+// Full odds table for the Playoff race tab.
+function raceOddsTable(s, R) {
+  const byKey = Object.fromEntries(R.teams.map((r) => [r.teamKey, r]));
+  const withSos = R.teams.filter((r) => r.sos != null).sort((a, b) => b.sos - a.sos);
+  const sosRank = Object.fromEntries(withSos.map((r, i) => [r.teamKey, i + 1]));
+  const seedRange = (r) => {
+    const seeds = r.seedOdds.map((p, i) => [i + 1, p]).filter(([, p]) => p >= 0.005);
+    return !seeds.length ? "–" : seeds.length === 1 ? ord(seeds[0][0]) : `${ord(seeds[0][0])}–${ord(seeds.at(-1)[0])}`;
+  };
+  const rows = [];
+  byStanding(s).forEach((t, i) => {
+    const r = byKey[t.teamKey];
+    rows.push([rankTeam(i + 1, t.teamKey), rec(t.stats.w, t.stats.l, t.stats.t), oddsCell(r),
+      R.BYES ? pctText(r.clinchedBye ? 1 : r.byeOdds) : "–", `<span class="fw-medium">${pctText(r.titleOdds ?? 0)}</span>`, pctText(r.finalOdds ?? 0),
+      `<span class="text-nowrap">${seedRange(r)}</span>`, oddsTrend(s.year, t.teamKey),
+      r.sos != null ? `<span class="text-nowrap">${f1(r.sos)} <span class="small text-secondary">${sosRank[t.teamKey] === 1 ? "hardest" : sosRank[t.teamKey] === withSos.length ? "easiest" : ord(sosRank[t.teamKey])}</span></span>` : "–"]);
+    if (i + 1 === R.N && i + 1 < s.teams.length) rows.push({ cls: "cut-row", span: `<span class="cut-label">Playoff line</span>` });
+  });
+  return table([{ label: "Team" }, { label: "Record", num: 1 }, { label: "Playoffs" }, { label: "Bye", num: 1 },
+    { label: "Title", num: 1, help: "Chance to win the championship, simulating the rest of the season and the bracket." },
+    { label: "Final", num: 1, help: "Chance to reach the championship game." },
+    { label: "Seeds", num: 1, help: "Seeds still possible in the simulations." },
+    { label: "By week", help: "Playoff odds after each week this season." },
+    { label: "Schedule left", num: 1, help: "Average scoring of the opponents still to play (their season average, steadied toward the league average). 1st = hardest." }],
+    rows, { sticky: true, title: "Odds", sub: `From ${f0(R.sims)} simulations of the remaining games and the playoff bracket.` });
 }
 
 function scenarioText(list) {
@@ -343,11 +461,8 @@ function raceSection(s, q) {
     <p class="text-secondary text-pretty mb-2">Week ${R.nextWeek} of ${s.regularSeasonWeeks}: ${plural(weeksLeft, "week")} and ${plural(R.gamesLeft, "game")} left in the regular season. The top ${R.N} make the playoffs${R.BYES ? `, and the top ${R.BYES} get a first round bye` : ""}. Ties are broken by points for.</p>
     <p class="text-secondary text-pretty small mb-4">Odds come from ${f0(R.sims)} simulated finishes of the remaining games, based on each team’s scoring this season. <strong>Clinched</strong> and <strong>eliminated</strong> are certain: they hold for every possible result, even when the points tiebreaker goes the wrong way.${liveNow ? ` Week ${R.nextWeek} games are underway; until Sleeper finalizes the week they count as undecided, and this page updates by itself.` : ""}</p>
     <div class="row row-cards mb-4">${tile(clinched.length, "Clinched", "circle-check")}${tile(alive.length, "In the hunt", "flag")}${tile(out.length, "Eliminated", "circle-x")}</div>
-    ${alive.length ? section("In the hunt", `<p class="text-secondary mb-3">Select a team to see what it needs.</p><div class="card race-card">${hunt}</div>`) : ""}
-    ${clinched.length ? section("Clinched", table([{ label: "Team" }, { label: "Record", num: 1 }, { label: "Possible seeds", num: 1 }, { label: "Bye odds", num: 1 }, { label: "Status" }],
-      clinched.map((r) => [teamCell(r.teamKey), rec0(r.teamKey), seedRange(r), R.BYES ? (r.clinchedBye ? "100%" : share(r.byeOdds)) : "–", raceBadge(r)]))) : ""}
-    ${out.length ? section("Eliminated", table([{ label: "Team" }, { label: "Record", num: 1 }, { label: "Status" }],
-      out.map((r) => [teamCell(r.teamKey), rec0(r.teamKey), raceBadge(r)]))) : ""}
+    <div class="mb-5">${raceOddsTable(s, R)}</div>
+    ${alive.length ? section("What each team needs", `<p class="text-secondary mb-3">Teams still in the hunt. Select one to see its paths in and out.</p><div class="card race-card">${hunt}</div>`) : ""}
   `;
 }
 
@@ -435,7 +550,31 @@ function whatIfSection(s, q, base = `#/season/${s.year}/whatif`) {
     (live ? `<p class="text-secondary small mt-3">${icon("info-circle")} This replays the weeks already played. For each team’s chances in the games still to come, see the <a href="#/season/${s.year}/race">Playoff race</a>.</p>` : ""),
     `Every team keeps its real weekly scores${through}; only the opponents change. The season was replayed ${f0(W.sims)} times with a random schedule each week. Ranked by average wins.`);
 
-  return part1 + part2;
+  // 3. Perfect lineups for everyone.
+  const P = I.perfectStandings(H, s.year);
+  let part3;
+  if (!P) part3 = empty("list-check", "No lineup data for this season");
+  else {
+    const rows3 = [];
+    P.forEach((x, i) => {
+      const n = x.w + x.l + x.t;
+      rows3.push([`<span class="text-nowrap">${x.rank} <span class="small">${moveCell(x.actualRank - x.rank)}</span></span>`, teamCell(x.teamKey),
+        `<span class="fw-medium">${rec(x.w, x.l, x.t)}</span>`, `${rec(x.aw, x.al, x.at)} <span class="small text-secondary">${ord(x.actualRank)}</span>`,
+        f1(x.left / Math.max(1, n)), f2(x.pf)]);
+      cut(rows3, i);
+    });
+    const gain = [...P].sort((a, b) => (b.actualRank - b.rank) - (a.actualRank - a.rank))[0];
+    const sloppy = [...P].sort((a, b) => b.left - a.left)[0];
+    const inOut3 = P.filter((x) => (x.rank <= N) !== (x.actualRank <= N));
+    part3 = section("What if everyone set a perfect lineup?",
+      `<p class="text-secondary">${gain.actualRank > gain.rank ? `<strong translate="no">${esc(teamName(gain.teamKey))}</strong> gains the most, up ${plural(gain.actualRank - gain.rank, "spot")}. ` : ""}<strong translate="no">${esc(teamName(sloppy.teamKey))}</strong> left the most on the bench: ${f1(sloppy.left / Math.max(1, sloppy.w + sloppy.l + sloppy.t))} points a game. ${inOut3.length ? `Playoff field changes: ${inOut3.map((x) => `<span translate="no">${esc(teamName(x.teamKey))}</span> ${x.rank <= N ? "gets in" : "drops out"}`).join(", ")}.` : "The same teams would make the playoffs."}</p>`
+      + table([{ label: "Rank", w1: 1 }, { label: "Team" }, { label: "Perfect", num: 1 }, { label: "Actual", num: 1 }, { label: "Left on bench", num: 1, help: "Points per game a better lineup would have added." }, { label: "Perfect points for", num: 1 }], rows3, { sticky: true }),
+      `Same opponents, but both teams start their best possible lineup every week: the top scorer at each position from the players on the roster.${live ? ` Through week ${W.throughWeek}.` : ""}`);
+  }
+
+  const view = ["schedules", "perfect"].includes(q.get("view")) ? q.get("view") : "median";
+  const sw = viewSwitch([["median", "Extra weekly game", base], ["schedules", "Random schedules", `${base}?view=schedules`], ["perfect", "Perfect lineups", `${base}?view=perfect`]], view);
+  return `<div class="toolbar">${sw}</div>` + (view === "median" ? part1 : view === "schedules" ? part2 : part3);
 }
 
 // Top level What if page: pick a season, defaulting to the one being played (or the latest).
@@ -443,9 +582,10 @@ function pageWhatIf(year, q) {
   const list = [...H.seasons].sort((a, b) => b.year - a.year);
   const s = year ? list.find((x) => x.year === Number(year)) : list.find((x) => x.status !== "complete") || list[0];
   if (!s) return notFound();
-  const vs = q.get("vs") === "average" ? "?vs=average" : "";
+  const keep = new URLSearchParams([...q].filter(([k]) => k === "vs" || k === "view"));
+  const vs = keep.toString() ? `?${keep}` : "";
   return header("What if", {
-    lead: "The same seasons with different rules: an extra weekly game against the league median or average, and the season replayed with 1,000 random schedules.",
+    lead: "The same seasons with different rules: an extra weekly game against the league median or average, 1,000 random schedules, and perfect lineups for everyone.",
   }) + body(tabs(list.map((x) => [String(x.year), `${x.year}${x.status !== "complete" ? " (now)" : ""}`, x.status !== "complete" ? "broadcast" : "calendar", `#/whatif/${x.year}${vs}`]), String(s.year)) +
     whatIfSection(s, q, `#/whatif/${s.year}`));
 }
@@ -495,9 +635,172 @@ function seasonAwards(s) {
   </div>`;
 }
 
+// ---------- season tabs ----------
+const seasonBase = (s, tab) => `#/season/${s.year}/${tab}`;
+const awardTile = (ic, label, who, big, detail, href = "") => `<div class="col-6 col-lg-3"><${href ? `a href="${href}"` : "div"} class="card award ${href ? "card-link" : ""}"><div class="card-body">
+  <div class="label">${icon(ic)}${label}</div><div class="big">${big}</div><div class="who" translate="no">${who}</div>${detail ? `<div class="small text-secondary">${detail}</div>` : ""}</div></${href ? "a" : "div"}></div>`;
+
+function recapTiles(rc) {
+  const t = [];
+  const tn = (k) => esc(teamName(k));
+  if (rc.low) t.push(awardTile("beer", "Shotgun of the week", rc.low.map((x) => esc(x.teamName)).join(" and "), f2(rc.low[0].score), people(rc.low)));
+  if (rc.high) t.push(awardTile("crown", "Top score", rc.high.map((x) => esc(x.teamName)).join(" and "), f2(rc.high[0].score), people(rc.high)));
+  const gm = (g) => { const w = g.a.score >= g.b.score ? g.a : g.b, l = w === g.a ? g.b : g.a; return { w, l }; };
+  if (rc.blowout) { const { w, l } = gm(rc.blowout); t.push(awardTile("hammer", "Biggest blowout", tn(w.teamKey), `+${f2(w.score - l.score)}`, `over <span translate="no">${tn(l.teamKey)}</span>`, `#/game/${rc.blowout.id}`)); }
+  if (rc.closest && rc.closest !== rc.blowout) { const { w, l } = gm(rc.closest); t.push(awardTile("scale", "Closest game", tn(w.teamKey), `+${f2(w.score - l.score)}`, `over <span translate="no">${tn(l.teamKey)}</span>`, `#/game/${rc.closest.id}`)); }
+  if (rc.luckyWin) t.push(awardTile("clover", "Luckiest win", tn(rc.luckyWin.teamKey), f2(rc.luckyWin.score), `won anyway, against ${f2(rc.luckyWin.opp)}`, `#/game/${rc.luckyWin.g.id}`));
+  if (rc.worstLoss) t.push(awardTile("cloud-rain", "Toughest loss", tn(rc.worstLoss.teamKey), f2(rc.worstLoss.score), `lost anyway, to ${f2(rc.worstLoss.opp)}`, `#/game/${rc.worstLoss.g.id}`));
+  if (rc.bench) { const r = rc.bench.r; t.push(awardTile("armchair", "Costliest bench", tn(r.teamKey), f1(r.worstSwap.benched.pts), `${esc(r.worstSwap.benched.name)} sat${rc.bench.flips ? ` <span class="badge bg-red-lt">Would have won</span>` : ""}`, `#/game/${r.g.id}`)); }
+  if (rc.star) t.push(awardTile("star", "Best player", esc(rc.star.p.name), f2(rc.star.p.pts), `${esc(rc.star.p.pos)} for <span translate="no">${esc(rc.star.side.teamName)}</span>`, `#/game/${rc.star.g.id}`));
+  return `<div class="row row-cards mb-4">${t.join("")}</div>`;
+}
+
+function weeksTab(s, q) {
+  const base = seasonBase(s, "weeks");
+  const view = ["heat", "shotgun"].includes(q.get("view")) ? q.get("view") : "recap";
+  const sw = viewSwitch([["recap", "Week by week", base], ["heat", "Heat map", `${base}?view=heat`], ["shotgun", "Shotgun", `${base}?view=shotgun`]], view);
+  const games = H.games.filter((g) => g.year === s.year);
+  if (!games.length) return empty("calendar-week", "No games yet", "Scores show up here once week 1 starts.");
+  let html = "";
+  if (view === "recap") {
+    const weeks = [...new Set(games.map((g) => g.week))].sort((a, b) => a - b);
+    const finalWeeks = I.weeksOf(H, s.year);
+    const w = weeks.includes(Number(q.get("w"))) ? Number(q.get("w")) : finalWeeks.at(-1) ?? weeks.at(-1);
+    const i = weeks.indexOf(w);
+    const nav = `<div class="week-nav">
+      <a class="btn btn-icon ${i > 0 ? "" : "disabled"}" ${i > 0 ? `href="${base}?w=${weeks[i - 1]}"` : `aria-disabled="true"`} aria-label="Previous week">${icon("chevron-left")}</a>
+      <div class="h3">Week ${w}</div>
+      <a class="btn btn-icon ${i < weeks.length - 1 ? "" : "disabled"}" ${i < weeks.length - 1 ? `href="${base}?w=${weeks[i + 1]}"` : `aria-disabled="true"`} aria-label="Next week">${icon("chevron-right")}</a></div>`;
+    const list = games.filter((g) => g.week === w).sort((a, b) => (a.type === "playoff" ? 0 : 1) - (b.type === "playoff" ? 0 : 1));
+    const L = DATA.live?.[s.year];
+    const liveNow = L && L.week === w && list.some((g) => !g.final);
+    const rc = finalWeeks.includes(w) ? I.weekRecap(H, s.year, w) : null;
+    html = `<div class="toolbar justify-content-between">${sw}${nav}</div>
+      ${liveNow ? section(L.started ? "Live win chances" : "Preview", `<div class="card">${[...L.games].map((g) => matchupRow(g, L.started)).join("")}</div>`,
+        "Projected from Sleeper’s player projections. The recap fills in when the week is final.") : rc ? recapTiles(rc) : ""}
+      <div class="card"><div class="card-header"><h3 class="card-title">Games</h3></div>${gameList(list)}</div>`;
+  }
+  if (view === "heat") {
+    const hm = I.heatmap(H, s.year);
+    const cell = (r) => {
+      if (!r) return `<td class="cell"></td>`;
+      const v = 1 - (r.rank - 1) / Math.max(1, r.weekTeams - 1);
+      return `<td class="cell heat-${heatStep(v)} ${r.rank === r.weekTeams ? "is-low" : ""}" tabindex="0" data-tip="${esc(`${ord(r.rank)} of ${r.weekTeams}|${teamName(r.teamKey)}, week ${r.week}\n${f2(r.score)} points · ${r.res === "W" ? "won" : r.res === "L" ? "lost" : "tied"}`)}"><a href="#/game/${r.g.id}" class="text-reset" aria-label="${esc(`${teamName(r.teamKey)} week ${r.week}: ${ord(r.rank)} of ${r.weekTeams}, ${f2(r.score)} points`)}">${r.rank}</a></td>`;
+    };
+    const legend = `<div class="heat-legend"><span class="me-1">Top score</span>${[8, 7, 6, 5, 4, 3, 2, 1].map((k) => `<span class="sw heat-${k}"></span>`).join("")}<span class="ms-1">Lowest</span>
+      <span class="ms-3 d-inline-flex align-items-center gap-1"><span class="sw heat-1 ring"></span>Shotgun</span></div>`;
+    html = `<div class="toolbar">${sw}</div>
+      <div class="card"><div class="card-header"><div><h3 class="card-title">Where every team finished, every week</h3>
+        <p class="card-subtitle">Each cell is that week’s scoring rank (1 = top score in the league). Ringed cells were the week’s shotgun. Teams sorted by average rank.</p></div></div>
+      <div class="card-body pb-2">${legend}</div>
+      <div class="table-responsive"><table class="heat mx-3 mb-3"><thead><tr><th></th>${hm.weeks.map((w) => `<th scope="col">${w}</th>`).join("")}<th scope="col" class="ps-2">Avg</th></tr></thead>
+      <tbody>${hm.teams.map((t) => `<tr><th scope="row" class="team text-start" title="${esc(teamName(t.teamKey))}"><span translate="no">${esc(teamName(t.teamKey))}</span></th>${t.cells.map(cell).join("")}<td class="ps-2 small num text-secondary">${f1(t.avg)}</td></tr>`).join("")}</tbody></table></div></div>`;
+  }
+  if (view === "shotgun") {
+    const list = H.weekly.filter((w) => w.year === s.year);
+    html = `<div class="toolbar">${sw}</div>${list.length ? shotgunTable(list) : empty("beer", "No final weeks yet")}`;
+  }
+  return html;
+}
+
+function statsTab(s, q) {
+  const base = seasonBase(s, "stats");
+  const view = ["teams", "calls", "nfl"].includes(q.get("view")) ? q.get("view") : "awards";
+  const sw = viewSwitch([["awards", "Awards", base], ["teams", "Team stats", `${base}?view=teams`], ["calls", "Lineup calls", `${base}?view=calls`], ["nfl", "NFL teams", `${base}?view=nfl`]], view);
+  let html = "";
+  if (view === "awards") html = seasonAwards(s);
+  if (view === "teams") {
+    const keys = ["pct", "ppg", "apPct", "luck", "topWeeks", "sd", "eff", "draftShare", "adds", "trades"];
+    html = table([{ label: "Team" }, ...keys.map((k) => ({ label: metric(k).label, num: 1, help: metric(k).help }))],
+      [...s.teams].sort((a, b) => b.stats.ppg - a.stats.ppg).map((t) => [teamCell(t.teamKey), ...keys.map((k) => metric(k).show(t.stats))]),
+      { sticky: true, sub: "Hover or long press a column name for its definition, or see them all on the Stats page." });
+  }
+  if (view === "calls") {
+    const list = I.gutCalls(H, s.year);
+    html = !list.length ? empty("crystal-ball", "No projections for this season", "Sleeper’s projections are only available for Sleeper seasons.")
+      : `<p class="text-secondary text-pretty">A <strong>gut call</strong> is starting a player Sleeper projected to score less than someone left on the bench at the same position. It paid off when the starter outscored the benched player.</p>`
+      + table([{ label: "Team" }, { label: "Gut calls", num: 1 }, { label: "Paid off", num: 1 }, { label: "Net points", num: 1, help: "Points the starters scored minus what the benched players scored, over every gut call." }, { label: "Best call" }, { label: "Worst call" }],
+        list.map((t) => {
+          const c = (x) => x ? `<span class="small">${esc(x.started.name)} over ${esc(x.benched.name)} <span class="num ${x.gain >= 0 ? "text-green" : "text-red"}">${signed(x.gain)}</span></span>` : "–";
+          return [teamCell(t.teamKey), f0(t.calls), t.calls ? `${f0(t.right)} <span class="small text-secondary">(${share(t.right / t.calls)})</span>` : "–",
+            `<span class="fw-medium ${t.net > 0.5 ? "text-green" : t.net < -0.5 ? "text-red" : ""}">${signed(t.net)}</span>`, c(t.best), c(t.worst && t.worst.gain < 0 ? t.worst : null)];
+        }), { sticky: true, sub: "Every final week with projections, playoffs included." });
+  }
+  if (view === "nfl") {
+    const list = I.nflReliance(H, s.year);
+    html = `<p class="text-secondary text-pretty">Where each team’s starting points came from, by NFL team, and how often it started a <strong>stack</strong>: a quarterback plus a receiver or tight end from the same NFL team.${s.platform === "sleeper" ? " NFL teams are as of each week, from Sleeper’s weekly data." : ""}</p>`
+      + table([{ label: "Team" }, { label: "Leans on" }, { label: "Next" }, { label: "Stacks", num: 1, help: "Weeks starting a quarterback with a receiver or tight end from his NFL team." }, { label: "Points per stack", num: 1 }],
+        list.map((t) => [teamCell(t.teamKey),
+          `<div class="d-flex align-items-center gap-2"><span class="fw-medium nfl-code">${esc(t.top[0].nfl)}</span><span class="meter flex-fill meter-min"><span data-w="${(t.top[0].share * 100).toFixed(1)}"></span></span><span class="num">${share(t.top[0].share)}</span></div>`,
+          t.top.slice(1).map((x) => `${esc(x.nfl)} <span class="text-secondary num">${share(x.share)}</span>`).join(", "),
+          f0(t.stacks), t.stacks ? f1(t.stackPts / t.stacks) : "–"]), { sticky: true, sub: "Sorted by the share of points from a single NFL team." });
+  }
+  return `<div class="toolbar">${sw}</div>${html}`;
+}
+
+function draftTab(s, q) {
+  if (!s.draft.length) return empty("list-details", "No draft data for this season");
+  const base = seasonBase(s, "draft");
+  const view = q.get("view") === "picks" ? "picks" : "report";
+  const sw = viewSwitch([["report", "Report card", base], ["picks", "Every pick", `${base}?view=picks`]], view);
+  const D = I.draftReport(H, s.year);
+  const so = D.complete ? "" : " so far";
+  const vs = (v) => `<span class="${v > 5 ? "text-green" : v < -5 ? "text-red" : ""} fw-medium">${signed(v, f0)}</span>`;
+  const pickLabel = (p) => `<span class="text-secondary">${p.round}.</span>${String(p.pick ?? "").padStart(2, "0")}`;
+  const gradeBadge = (g) => `<span class="badge ${g === "A" ? "bg-green-lt" : g === "B" ? "bg-teal-lt" : g === "C" ? "bg-secondary-lt" : g === "D" ? "bg-orange-lt" : "bg-red-lt"} fs-5 px-2">${g}</span>`;
+  const intro = `<p class="text-secondary text-pretty">Each pick is judged by the points he scored as a starter for the team that drafted him${so}, against the average for picks around the same spot (six either side). Grades compare teams within this draft.</p>`;
+  if (view === "picks") {
+    return `<div class="toolbar">${sw}</div>${intro}` + table([{ label: "Pick", num: 1 }, { label: "Player" }, { label: "Drafted by" }, { label: "Points as starter", num: 1 }, { label: "Vs slot", num: 1, help: "Points as a starter minus the average for picks around the same spot." }],
+      D.picks.map((p) => [pickLabel(p), `<span class="fw-medium">${esc(p.name)}</span> ${posBadge(p.pos)}${p.keeper ? ` <span class="badge bg-purple-lt">Keeper</span>` : ""}`, teamCell(p.teamKey), f1(p.started), vs(p.value)]), { sticky: true });
+  }
+  const steal = [...D.picks].sort((a, b) => b.value - a.value)[0];
+  const bust = [...D.picks].filter((p) => p.round <= 3).sort((a, b) => a.value - b.value)[0];
+  const top = D.teams[0];
+  const tile = (ic, label, main, sub, val) => `<div class="col-md-4"><div class="card h-100"><div class="card-body"><div class="eyebrow mb-2">${icon(ic)} ${label}</div>
+    <div class="fw-medium">${main}</div><div class="small text-secondary mb-2">${sub}</div><div class="h3 mb-0 num">${val}</div></div></div></div>`;
+  return `<div class="toolbar">${sw}</div>${intro}
+    <div class="row row-cards mb-4">
+      ${tile("diamond", "Steal of the draft", `${esc(steal.name)} ${posBadge(steal.pos)}`, `Pick ${steal.round}.${String(steal.pick ?? "").padStart(2, "0")} by <span translate="no">${esc(teamName(steal.teamKey))}</span>`, `${signed(steal.value, f0)} <span class="small text-secondary fw-normal">vs slot</span>`)}
+      ${bust ? tile("bomb", "Biggest bust", `${esc(bust.name)} ${posBadge(bust.pos)}`, `Pick ${bust.round}.${String(bust.pick ?? "").padStart(2, "0")} by <span translate="no">${esc(teamName(bust.teamKey))}</span>`, `${signed(bust.value, f0)} <span class="small text-secondary fw-normal">vs slot</span>`) : ""}
+      ${tile("school", "Best draft", `<span translate="no">${esc(teamName(top.teamKey))}</span>`, nm(mgr(teamMgr(top.teamKey)).name), `${signed(top.value, f0)} <span class="small text-secondary fw-normal">points vs slot</span>`)}
+    </div>
+    ${table([{ label: "Grade", w1: 1 }, { label: "Team" }, { label: "Vs slot", num: 1, help: "Total points above or below what picks in the same spots scored." }, { label: "Points from picks", num: 1 }, { label: "Best pick" }, { label: "Rounds 1 to 3" }],
+      D.teams.map((t) => [gradeBadge(t.grade), teamCell(t.teamKey), vs(t.value), f0(t.started),
+        t.best ? `<span class="small"><span class="fw-medium">${esc(t.best.name)}</span> ${signed(t.best.value, f0)}</span>` : "–",
+        `<span class="d-inline-flex gap-1">${t.early.map(posBadge).join("")}</span>`]), { sticky: true })}`;
+}
+
+function movesTab(s, q) {
+  const base = seasonBase(s, "moves");
+  const view = q.get("view") === "pickups" ? "pickups" : "trades";
+  const sw = viewSwitch([["trades", `Trades <span class="text-secondary ms-1">${s.trades.length}</span>`, base], ["pickups", "Best pickups", `${base}?view=pickups`]], view);
+  const live = s.status !== "complete";
+  if (view === "pickups") {
+    const list = I.pickups(H, s.year).filter((p) => p.starts > 0).slice(0, 15);
+    return `<div class="toolbar">${sw}</div>
+      <p class="text-secondary text-pretty">Players added during the season (not drafted, not traded for), ranked by points scored as a starter until they left the roster${live ? " or so far" : ""}. Read from the weekly rosters.</p>`
+      + table([{ label: "Points", num: 1 }, { label: "Player" }, { label: "Team" }, { label: "Added", num: 1 }, { label: "Starts", num: 1 }],
+        list.map((p) => [`<span class="fw-bold">${f1(p.pts)}</span>`, `<span class="fw-medium">${esc(p.name)}</span> ${posBadge(p.pos)}`, teamCell(p.teamKey), `Week ${p.week}${p.until > p.week ? `<div class="small text-secondary">kept to week ${p.until}</div>` : ""}`, f0(p.starts)]), { sticky: true });
+  }
+  if (!s.trades.length) return `<div class="toolbar">${sw}</div>${empty("arrows-exchange", "No trades this season")}`;
+  const T = I.tradeVerdicts(H, s.year);
+  return `<div class="toolbar">${sw}</div>
+    <p class="text-secondary text-pretty">Each side is judged by the points the players it received scored as starters for it after the trade${live ? " so far" : ""}. Draft picks score nothing here. Within 10% counts as even.</p>
+    <div class="row row-cards">${T.map((t) => `<div class="col-md-6"><div class="card h-100"><div class="card-body">
+      <div class="d-flex justify-content-between align-items-center mb-3"><span class="eyebrow">${icon("arrows-exchange")} Week ${t.week}</span>
+        ${t.winner ? `<span class="badge bg-green-lt">${icon("trophy", "me-1")}<span translate="no">${esc(teamName(t.winner))}</span> won it</span>` : `<span class="badge bg-secondary-lt">Even</span>`}</div>
+      ${t.sides.map((sd) => `<div class="trade-side ${t.winner === sd.teamKey ? "is-winner" : ""}">
+        <div class="d-flex justify-content-between align-items-baseline gap-2"><div class="min-w-0"><span class="fw-medium" translate="no">${esc(teamName(sd.teamKey))}</span> <span class="text-secondary small">received</span></div>
+          <div class="trade-pts num fw-bold text-nowrap">${f1(sd.pts)} <span class="small text-secondary fw-normal">pts</span></div></div>
+        <ul class="list-unstyled mb-0 mt-1">${sd.items.map((x) => `<li class="d-flex justify-content-between gap-2"><span>${esc(x.name)}</span><span class="small text-secondary num text-nowrap">${x.pick ? "pick" : `${f1(x.pts)} in ${plural(x.starts, "start")}`}</span></li>`).join("")}</ul></div>`).join("")}
+    </div></div></div>`).join("")}</div>
+    ${s.platform === "espn" ? `<p class="text-secondary small mt-3">${icon("info-circle")} ESPN doesn’t publish which players moved in a trade, so these come from comparing rosters week to week.</p>` : ""}`;
+}
+
 function pageSeason(year, tab = "standings", q = new URLSearchParams()) {
   const s = H.seasons.find((x) => x.year === Number(year));
   if (!s) return notFound();
+  if (tab === "trades") tab = "moves";
   const games = H.games.filter((g) => g.year === s.year);
   const weekCards = (list) => [...new Set(list.map((g) => g.week))].sort((a, b) => b - a).map((w) =>
     `<div class="col-md-6"><div class="card"><div class="card-header"><h3 class="card-title">Week ${w}</h3></div>
@@ -506,46 +809,38 @@ function pageSeason(year, tab = "standings", q = new URLSearchParams()) {
   let content = "";
   if (tab === "standings") content = standingsTable(s);
   if (tab === "race") content = s.status === "complete" ? empty("flag", "This season is over", "", `<a class="btn" href="#/season/${s.year}/standings">See the final standings</a>`) : raceSection(s, q);
-  if (tab === "stats") {
-    const keys = ["pct", "ppg", "apPct", "luck", "topWeeks", "sd", "eff", "draftShare", "adds", "trades"];
-    content = seasonAwards(s) + table([{ label: "Team" }, ...keys.map((k) => ({ label: metric(k).label, num: 1, help: metric(k).help }))],
-      [...s.teams].sort((a, b) => b.stats.ppg - a.stats.ppg).map((t) => [teamCell(t.teamKey), ...keys.map((k) => metric(k).show(t.stats))]),
-      { sticky: true, title: "Team stats", sub: "Hover or long press a column name for its definition, or see them all on the Stats page." });
-  }
+  if (tab === "stats") content = statsTab(s, q);
   if (tab === "whatif") content = whatIfSection(s, q);
-  const seasonWeekly = H.weekly.filter((w) => w.year === s.year);
-  if (tab === "weeks") content = games.length ? `${seasonWeekly.length ? `<div class="mb-5">${shotgunTable(seasonWeekly)}</div>` : ""}<div class="row row-cards">${weekCards(games)}</div>` : empty("calendar-week", "No games yet", "Scores show up here once week 1 starts.");
+  if (tab === "weeks") content = weeksTab(s, q);
   if (tab === "playoffs") {
     const po = games.filter((g) => g.type !== "regular");
     content = po.length ? `<div class="row row-cards">${weekCards(po)}</div>` : empty("tournament", "Playoffs haven’t started", `They begin after week ${s.regularSeasonWeeks}.`, `<a class="btn" href="#/season/${s.year}/standings">See the standings</a>`);
   }
-  if (tab === "draft") {
-    content = s.draft.length ? table([{ label: "Pick", num: 1 }, { label: "Player" }, { label: "Position" }, { label: "Drafted by" }],
-      [...s.draft].sort((a, b) => a.overall - b.overall).map((p) => [`<span class="text-secondary">${p.round}.</span>${String(p.pick).padStart(2, "0")}`,
-        `<span class="fw-medium">${esc(p.name)}</span> <span class="small text-secondary">${esc(p.nfl)}</span>${p.keeper ? ` <span class="badge bg-purple-lt">Keeper</span>` : ""}`,
-        posBadge(p.pos), teamCell(p.teamKey)]))
-      : empty("list-details", "No draft data for this season");
-  }
-  if (tab === "trades") {
-    content = s.trades.length ? `<div class="row row-cards">${s.trades.map((t) => `<div class="col-md-6"><div class="card h-100"><div class="card-body">
-        <div class="eyebrow mb-3">${icon("arrows-exchange")} Week ${t.week}</div>
-        ${Object.entries(t.received).map(([k, list]) => `<div class="mb-3"><div class="fw-medium" translate="no">${esc(teamName(k))} <span class="text-secondary fw-normal">received</span></div>
-          <ul class="list-unstyled mb-0">${list.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div>`).join("")}
-      </div></div></div>`).join("")}</div>
-      ${s.platform === "espn" ? `<p class="text-secondary small mt-3">${icon("info-circle")} ESPN doesn’t publish which players moved in a trade, so these come from comparing rosters week to week.</p>` : ""}`
-      : empty("arrows-exchange", "No trades this season");
-  }
+  if (tab === "draft") content = draftTab(s, q);
+  if (tab === "moves") content = movesTab(s, q);
 
-  const T = [["standings", "Standings", "list-numbers"], ...(s.status === "complete" ? [] : [["race", "Playoff race", "flag"]]), ["stats", "Stats and awards", "chart-dots"], ["whatif", "What if", "arrows-shuffle"], ["weeks", "Weeks", "calendar-week"], ["playoffs", "Playoffs", "tournament"], ["draft", "Draft", "list-details"], ["trades", "Trades", "arrows-exchange"]];
+  const T = [["standings", "Standings", "list-numbers"], ...(s.status === "complete" ? [] : [["race", "Playoff race", "flag"]]), ["weeks", "Weeks", "calendar-week"], ["stats", "Stats and awards", "chart-dots"], ["whatif", "What if", "arrows-shuffle"], ["draft", "Draft", "list-details"], ["moves", "Moves", "arrows-exchange"], ["playoffs", "Playoffs", "tournament"]];
   return header(`${s.year} season`, {
     pretitle: `<a href="#/seasons">Seasons</a>`,
     lead: `${s.teams.length} teams · ${s.regularSeasonWeeks} week regular season · ${s.playoffTeams} team playoff · ${s.platform === "espn" ? "ESPN" : "Sleeper"}`,
   }) + body(tabs(T.map(([k, l, ic]) => [k, l, ic, `#/season/${s.year}/${k}`]), tab) + content);
 }
 
-function pageManagers() {
+function pageManagers(tab = "all") {
+  if (tab !== "elo") tab = "all";
+  const nav = tabs([["all", "Everyone", "users", "#/managers"], ["elo", "Elo ranking", "chart-line", "#/managers/elo"]], tab);
+  if (tab === "elo") {
+    const E = I.elo(H);
+    const lo = Math.min(...E.list.map((x) => x.low)), hi = Math.max(...E.list.map((x) => x.peak));
+    return header("Managers", { lead: "Elo ranks managers by who they beat: wins over strong managers count for more." }) + body(nav
+      + `<p class="text-secondary text-pretty">Everyone starts at 1,500. Each game moves both managers up to 24 points, more for an upset. Between seasons ratings drift a quarter of the way back to 1,500. Regular season and title bracket games.</p>`
+      + table([{ label: "Rank", w1: 1 }, { label: "Manager" }, { label: "Elo", num: 1 }, { label: "Trend" }, { label: "Peak", num: 1 }, { label: "Games", num: 1 }],
+        E.list.map((x, i) => [i + 1, `<span class="text-nowrap">${who(x.id, "avatar-xs")}</span>`, `<span class="fw-bold">${f0(x.elo)}</span>`,
+          sparkline(x.hist.map((p) => p.elo), { min: lo, max: hi, w: 120, label: esc(`Elo over time for ${mgr(x.id).name}`), tip: esc(`${f0(x.elo)} now|${mgr(x.id).name}\nPeak ${f0(x.peak)} · low ${f0(x.low)}`) }),
+          f0(x.peak), x.hist.length]), { sticky: true }));
+  }
   const list = Object.values(H.managers).sort((a, b) => a.name.localeCompare(b.name));
-  return header("Managers", { lead: "Everyone who has played in the league, with their career record." }) + body(`<div class="row row-cards">${list.map((m) => {
+  return header("Managers", { lead: "Everyone who has played in the league, with their career record." }) + body(nav + `<div class="row row-cards">${list.map((m) => {
     const s = m.stats;
     const years = m.teams.map((t) => t.year).sort();
     return `<div class="col-sm-6 col-lg-4 col-xl-3"><a class="card card-link h-100" href="#/manager/${encodeURIComponent(m.id)}"><div class="card-body">
@@ -554,67 +849,129 @@ function pageManagers() {
       <dl class="mini-dl">
         <div><dt>Record</dt><dd class="num">${rec(s.w, s.l, s.t)}</dd></div>
         <div><dt>Titles</dt><dd class="num">${s.titles ? `${icon("trophy", "text-yellow")} ${s.titles}` : "0"}</dd></div>
-        <div><dt>Seasons</dt><dd class="num">${years[0]}${years.length > 1 ? `–${years.at(-1)}` : ""}</dd></div>
+        <div><dt>Elo</dt><dd class="num">${f0(I.elo(H).byId[m.id]?.elo)}</dd></div>
       </dl></div></a></div>`;
   }).join("")}</div>`);
 }
 
-function pageManager(id) {
+const MANAGER_TABS = [["overview", "Overview", "id-badge"], ["stats", "Career stats", "chart-bar"], ["seasons", "Seasons", "calendar"], ["rivals", "Rivals", "swords"], ["games", "Games", "scoreboard"]];
+
+function profileCard(m, q) {
+  const P = I.profiles(H, eligible);
+  const me = P[m.id];
+  if (!me) return "";
+  const others = Object.values(H.managers).filter((o) => o.id !== m.id && P[o.id]).sort((a, b) => a.name.localeCompare(b.name));
+  const vsId = q.get("vs");
+  const them = vsId && P[vsId] ? P[vsId] : null;
+  const bar = (v, alt) => v == null ? `<div class="meter ${alt ? "alt" : ""}"></div>` : `<div class="meter ${alt ? "alt" : ""}" role="img" aria-label="${v} out of 100"><span data-w="${v}"></span></div>`;
+  const rows = I.PROFILE.map((t) => `<div class="profile-row"><div class="small fw-medium" title="${esc(t.help)}">${t.label}</div>
+    <div class="bars">${bar(me[t.key])}${them ? bar(them[t.key], true) : ""}</div>
+    <div class="v small">${me[t.key] ?? "–"}${them ? `<div class="text-secondary">${them[t.key] ?? "–"}</div>` : ""}</div></div>`).join("");
+  const opts = `<option value="">Compare with…</option>${others.map((o) => `<option value="${esc(o.id)}" ${o.id === vsId ? "selected" : ""}>${esc(o.name)}</option>`).join("")}`;
+  const h = them ? headToHead(H, m.id, vsId) : null;
+  return `<div class="card h-100"><div class="card-header"><div><h3 class="card-title">Profile</h3><p class="card-subtitle">Percentile among managers with ${MIN_GAMES}+ games. 100 = best.</p></div></div>
+    <div class="card-body">
+      <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+        <label class="visually-hidden" for="cmp-select">Compare with another manager</label>
+        <select id="cmp-select" class="form-select w-auto" data-base="#/manager/${encodeURIComponent(m.id)}">${opts}</select>
+        ${them ? `<a href="#/manager/${encodeURIComponent(m.id)}" class="small">Clear</a>` : ""}
+      </div>
+      ${them ? `<ul class="legend mb-2"><li><span class="key s1"></span>${nm(m.name)}</li><li><span class="key s2"></span>${nm(mgr(vsId).name)}</li>${h.games.length ? `<li class="text-secondary">Head to head ${rec(h.w, h.l, h.t)}</li>` : ""}</ul>` : ""}
+      ${rows}
+      <details class="mt-2 small text-secondary"><summary>How these are measured</summary><dl class="mt-2 mb-0">${I.PROFILE.map((t) => `<dt class="fw-medium text-body">${t.label}</dt><dd>${t.help}</dd>`).join("")}</dl></details>
+    </div></div>`;
+}
+
+function pageManager(id, tab = "overview", q = new URLSearchParams()) {
   const m = mgr(decodeURIComponent(id));
   if (!m) return notFound();
+  if (!MANAGER_TABS.some(([k]) => k === tab)) tab = "overview";
   const s = m.stats;
   const pool = allStats();
-  const traits = eligible(m) ? TRAITS.filter((t) => {
-    const r = rankOf(metric(t.key), s, pool);
-    return r && (t.when === "top" ? r.rank === 1 : r.rank === r.of);
-  }) : [];
-  const mine = H.counted.filter((g) => g.final && (g.a.managerId === m.id || g.b.managerId === m.id));
-  const myScore = (g) => (g.a.managerId === m.id ? g.a : g.b).score;
-  const best = [...mine].sort((a, b) => myScore(b) - myScore(a)).slice(0, 5);
-  const worst = [...mine].sort((a, b) => myScore(a) - myScore(b)).slice(0, 5);
-  const opps = Object.values(H.managers).filter((o) => o.id !== m.id)
-    .map((o) => ({ o, h: headToHead(H, m.id, o.id) })).filter((x) => x.h.games.length);
-  const net = (x) => x.h.w - x.h.l;
-  const seen = opps.filter((x) => x.h.games.length >= 2).length >= 2 ? opps.filter((x) => x.h.games.length >= 2) : opps;
-  const nemesis = [...seen].sort((a, b) => net(a) - net(b) || b.h.games.length - a.h.games.length)[0];
-  const victim = [...seen].sort((a, b) => net(b) - net(a) || b.h.games.length - a.h.games.length)[0];
+  const base = `#/manager/${encodeURIComponent(m.id)}`;
+  let html = "";
 
-  const statCard = (g) => `<div class="col-md-6 col-xl-4"><div class="card h-100"><div class="card-header"><h3 class="card-title">${icon(g.icon, "me-2 text-secondary")}${g.label}</h3></div>
-    <dl class="stat-list">${inGroup(g.key).map((x) => {
-      const r = eligible(m) && x.leader !== false ? rankOf(x, s, pool) : null;
-      return `<div><dt title="${esc(x.help)}">${x.label}</dt><dd><span class="num fw-medium">${x.show(s)}</span>${r ? `<span class="rank ${r.rank === 1 ? "is-first" : ""}">${ord(r.rank)}</span>` : ""}</dd></div>`;
-    }).join("")}</dl></div></div>`;
-
-  const rival = (x, label, ic, why) => x ? `<div class="col-md-6"><div class="card h-100"><div class="card-body d-flex align-items-center gap-3">
-    ${avatar(x.o, "avatar-md")}<div><div class="eyebrow">${icon(ic)} ${label}</div>
-    <div class="h3 mb-0">${mlink(x.o.id, "text-reset")}</div><div class="text-secondary"><span class="num">${rec(x.h.w, x.h.l, x.h.t)}</span> ${why}</div></div></div></div></div>` : "";
-
-  return header(`<span class="d-inline-flex align-items-center gap-3">${avatar(m, "avatar-lg")}<span translate="no">${esc(m.name)}</span></span>`, {
-    pretitle: `<a href="#/managers">Managers</a>`,
-    lead: `${plural(s.seasons, "season")} · ${rec(s.w, s.l, s.t)} regular season · ${plural(s.titles, "title")} · ${plural(s.playoffs, "playoff trip")}`,
-  }) + body(`
-    ${m.confirmed ? "" : `<div class="alert alert-warning">${icon("alert-triangle", "me-1")} This manager isn’t matched across ESPN and Sleeper yet. Add them to <code>data/managers.json</code> to combine their records.</div>`}
-    ${eligible(m) ? "" : `<p class="text-secondary">${icon("info-circle")} Fewer than ${MIN_GAMES} games so far, so this manager isn’t ranked yet.</p>`}
-    ${traits.length ? section("Reputation", `<div class="row row-cards">${traits.map((t) => `<div class="col-sm-6 col-lg-4"><div class="card h-100"><div class="card-body d-flex gap-3">
-      <span class="avatar bg-primary-lt">${icon(t.icon)}</span><div><div class="fw-medium">${t.label}</div><div class="small text-secondary">${t.why}</div></div></div></div></div>`).join("")}</div>`) : ""}
-    ${section("Career stats", `<div class="row row-cards">${GROUPS.map(statCard).join("")}
+  if (tab === "overview") {
+    const traits = eligible(m) ? TRAITS.filter((t) => {
+      const r = rankOf(metric(t.key), s, pool);
+      return r && (t.when === "top" ? r.rank === 1 : r.rank === r.of);
+    }) : [];
+    const E = I.elo(H).byId[m.id];
+    const eloChart = E ? lineChart(E.hist.map((p) => ({ v: p.elo, group: p.year, tip: esc(`${f0(p.elo)}|${p.year} week ${p.week}`) })),
+      { ref: 1500, refLabel: "1,500 start", label: esc(`Elo rating over time for ${m.name}`) }) : "";
+    const habits = I.draftHabits(H, m.id);
+    const tr = I.tradingRecords(H).list.find((x) => x.id === m.id);
+    const sg = I.shotgunBoard(H).find((x) => x.id === m.id);
+    const style = [
+      habits.n ? `<div><dt>Early rounds</dt><dd>${Object.entries(habits.shares).slice(0, 3).map(([p, v]) => `${posBadge(p)} <span class="num">${share(v)}</span>`).join(" ")}</dd></div>` : "",
+      tr ? `<div><dt>Trades</dt><dd><span class="num">${rec(tr.w, tr.l)}${tr.even ? `, ${tr.even} even` : ""}</span> <span class="small text-secondary">${signed(tr.net, f0)} pts</span></dd></div>` : `<div><dt>Trades</dt><dd class="text-secondary">None yet</dd></div>`,
+      sg ? `<div><dt>Shotguns</dt><dd class="num">${sg.lo} <span class="small text-secondary">in ${sg.played} weeks</span></dd></div>` : "",
+      E ? `<div><dt>Elo</dt><dd class="num">${f0(E.elo)} <span class="small text-secondary">peak ${f0(E.peak)}</span></dd></div>` : "",
+    ].join("");
+    html = `${traits.length ? `<div class="row row-cards mb-4">${traits.map((t) => `<div class="col-sm-6 col-lg-4"><div class="card h-100"><div class="card-body d-flex gap-3">
+        <span class="avatar bg-primary-lt">${icon(t.icon)}</span><div><div class="fw-medium">${t.label}</div><div class="small text-secondary">${t.why}</div></div></div></div></div>`).join("")}</div>` : ""}
+      <div class="row row-cards">
+        <div class="col-lg-6">${eligible(m) ? profileCard(m, q) : `<div class="card h-100"><div class="card-body text-secondary">${icon("info-circle")} Fewer than ${MIN_GAMES} games so far, so no profile yet.</div></div>`}</div>
+        <div class="col-lg-6"><div class="card h-100"><div class="card-header"><h3 class="card-title">Style</h3></div><dl class="mini-dl card-body">${style}</dl></div></div>
+        ${eloChart ? `<div class="col-12"><div class="card"><div class="card-header"><div><h3 class="card-title">Elo over time</h3><p class="card-subtitle">Rating after every game. Hover or tap for the week.</p></div></div><div class="card-body">${eloChart}</div></div></div>` : ""}
+      </div>`;
+  }
+  if (tab === "stats") {
+    const statCard = (g) => `<div class="col-md-6 col-xl-4"><div class="card h-100"><div class="card-header"><h3 class="card-title">${icon(g.icon, "me-2 text-secondary")}${g.label}</h3></div>
+      <dl class="stat-list">${inGroup(g.key).map((x) => {
+        const r = eligible(m) && x.leader !== false ? rankOf(x, s, pool) : null;
+        return `<div><dt title="${esc(x.help)}">${x.label}</dt><dd><span class="num fw-medium">${x.show(s)}</span>${r ? `<span class="rank ${r.rank === 1 ? "is-first" : ""}">${ord(r.rank)}</span>` : ""}</dd></div>`;
+      }).join("")}</dl></div></div>`;
+    html = (eligible(m) ? `<p class="text-secondary">Ranks are out of ${pool.length} managers with at least ${MIN_GAMES} games.</p>` : "") + `<div class="row row-cards">${GROUPS.map(statCard).join("")}
       <div class="col-md-6 col-xl-4"><div class="card h-100"><div class="card-header"><h3 class="card-title">${icon("chart-pie", "me-2 text-secondary")}Starting points by position</h3></div>
-        <div class="card-body">${positionBar(s)}</div></div></div></div>`, eligible(m) ? `Ranks are out of ${pool.length} managers with at least ${MIN_GAMES} games.` : "")}
-    ${section("Season by season", table([{ label: "Season" }, { label: "Team" }, { label: "Record", num: 1 }, { label: "Points per game", num: 1 }, { label: "All play %", num: 1 }, { label: "Luck", num: 1 }, { label: "Lineup efficiency", num: 1 }, { label: "Finish", num: 1 }],
+        <div class="card-body">${positionBar(s)}</div></div></div></div>`;
+  }
+  if (tab === "seasons") {
+    html = table([{ label: "Season" }, { label: "Team" }, { label: "Record", num: 1 }, { label: "Points per game", num: 1 }, { label: "All play %", num: 1 }, { label: "Luck", num: 1 }, { label: "Lineup efficiency", num: 1 }, { label: "Finish", num: 1 }],
       [...m.teams].sort((a, b) => b.year - a.year).map((t) => {
         const ss = H.teamIndex[t.teamKey].season, st = H.teamIndex[t.teamKey].team.stats;
         return [`<a href="#/season/${t.year}" class="fw-medium">${t.year}</a>`, nm(t.teamName), rec(st.w, st.l, st.t), f2(st.ppg), pct(st.apPct), signed(st.luck), share(st.eff),
           ss.champion === t.teamKey ? `<span class="badge bg-yellow-lt">${icon("trophy")} Champion</span>` : t.finalRank && ss.status === "complete" ? ord(t.finalRank) : `<span class="badge bg-primary-lt">In progress</span>`];
-      }), { sticky: true }))}
-    ${opps.length ? section("Rivals", `<div class="row row-cards mb-3">
-        ${rival(nemesis, "Nemesis", "skull", "against them")}${rival(victim !== nemesis ? victim : null, "Favorite opponent", "mood-happy", "against them")}</div>
-      ${table([{ label: "Opponent" }, { label: "Record", num: 1 }, { label: "Points for", num: 1 }, { label: "Points against", num: 1 }],
-        [...opps].sort((a, b) => net(b) - net(a)).map(({ o, h }) => [who(o.id, "avatar-xs"), `<span class="fw-medium">${rec(h.w, h.l, h.t)}</span>`, f2(h.pf), f2(h.pa)]))}`) : ""}
-    ${section("Best and worst games", `<div class="row row-cards">
+      }), { sticky: true });
+  }
+  if (tab === "rivals") {
+    const opps = Object.values(H.managers).filter((o) => o.id !== m.id).map((o) => ({ o, h: headToHead(H, m.id, o.id) })).filter((x) => x.h.games.length);
+    const net = (x) => x.h.w - x.h.l;
+    const seen = opps.filter((x) => x.h.games.length >= 2).length >= 2 ? opps.filter((x) => x.h.games.length >= 2) : opps;
+    const nemesis = [...seen].sort((a, b) => net(a) - net(b) || b.h.games.length - a.h.games.length)[0];
+    const victim = [...seen].sort((a, b) => net(b) - net(a) || b.h.games.length - a.h.games.length)[0];
+    const rival = (x, label, ic) => x ? `<div class="col-md-6"><div class="card h-100"><div class="card-body d-flex align-items-center gap-3">
+      ${avatar(x.o, "avatar-md")}<div><div class="eyebrow">${icon(ic)} ${label}</div>
+      <div class="h3 mb-0">${mlink(x.o.id, "text-reset")}</div><div class="text-secondary"><span class="num">${rec(x.h.w, x.h.l, x.h.t)}</span> against them</div></div></div></div></div>` : "";
+    html = !opps.length ? empty("swords", "No games yet") : `<div class="row row-cards mb-3">${rival(nemesis, "Nemesis", "skull")}${rival(victim !== nemesis ? victim : null, "Favorite opponent", "mood-happy")}</div>
+      ${table([{ label: "Opponent" }, { label: "Record", num: 1 }, { label: "Points for", num: 1 }, { label: "Points against", num: 1 }, { label: "" }],
+        [...opps].sort((a, b) => net(b) - net(a)).map(({ o, h }) => [`<span class="text-nowrap">${who(o.id, "avatar-xs")}</span>`, `<span class="fw-medium">${rec(h.w, h.l, h.t)}</span>`, f2(h.pf), f2(h.pa),
+          `<a class="small text-nowrap" href="${base}?vs=${encodeURIComponent(o.id)}">Compare</a>`]), { sticky: true })}`;
+  }
+  if (tab === "games") {
+    const mine = H.counted.filter((g) => g.final && (g.a.managerId === m.id || g.b.managerId === m.id));
+    const myScore = (g) => (g.a.managerId === m.id ? g.a : g.b).score;
+    const best = [...mine].sort((a, b) => myScore(b) - myScore(a)).slice(0, 5);
+    const worst = [...mine].sort((a, b) => myScore(a) - myScore(b)).slice(0, 5);
+    html = `<div class="row row-cards">
       <div class="col-lg-6"><div class="card"><div class="card-header"><h3 class="card-title">Highest scores</h3></div>${gameList(best, m.id)}</div></div>
-      <div class="col-lg-6"><div class="card"><div class="card-header"><h3 class="card-title">Lowest scores</h3></div>${gameList(worst, m.id)}</div></div></div>`)}
-  `);
+      <div class="col-lg-6"><div class="card"><div class="card-header"><h3 class="card-title">Lowest scores</h3></div>${gameList(worst, m.id)}</div></div></div>`;
+  }
+
+  const keep = q.get("vs") && tab === "overview" ? `?vs=${encodeURIComponent(q.get("vs"))}` : "";
+  return header(`<span class="d-inline-flex align-items-center gap-3">${avatar(m, "avatar-lg")}<span translate="no">${esc(m.name)}</span></span>`, {
+    pretitle: `<a href="#/managers">Managers</a>`,
+    lead: `${plural(s.seasons, "season")} · ${rec(s.w, s.l, s.t)} regular season · ${plural(s.titles, "title")} · ${plural(s.playoffs, "playoff trip")}`,
+  }) + body(`${m.confirmed ? "" : `<div class="alert alert-warning">${icon("alert-triangle", "me-1")} This manager isn’t matched across ESPN and Sleeper yet. Add them to <code>data/managers.json</code> to combine their records.</div>`}`
+    + tabs(MANAGER_TABS.map(([k, l, ic]) => [k, l, ic, `${base}/${k}${k === "overview" ? keep : ""}`]), tab) + html);
 }
+
+// Compare picker on the manager page.
+app.addEventListener("change", (e) => {
+  if (e.target.id !== "cmp-select") return;
+  const v = e.target.value;
+  location.hash = `${e.target.dataset.base}${v ? `?vs=${encodeURIComponent(v)}` : ""}`;
+});
 
 function pageStats(group = "overview", q) {
   const G = [["overview", "Overview", "layout-grid"], ...GROUPS.map((g) => [g.key, g.label, g.icon])];
@@ -643,37 +1000,73 @@ function pageStats(group = "overview", q) {
   if (!g) return notFound();
   const cols = inGroup(g.key);
   const scope = q.get("scope") === "season" ? "season" : "career";
+  const view = q.get("view") === "table" ? "table" : "rank";
   const key = cols.some((c) => c.key === q.get("sort")) ? q.get("sort") : g.sort;
   const mk = metric(key);
   const dir = q.get("dir") === "asc" || q.get("dir") === "desc" ? q.get("dir") : mk.better === "low" ? "asc" : "desc";
   const items = scope === "career"
-    ? Object.values(H.managers).map((m) => ({ s: m.stats, label: who(m.id), dim: !eligible(m) }))
+    ? Object.values(H.managers).map((m) => ({ id: m.id, s: m.stats, label: who(m.id), name: `<span translate="no">${esc(m.name)}</span>`, dim: !eligible(m) }))
     : H.seasons.flatMap((ss) => ss.teams.filter((t) => t.stats.games).map((t) => ({
-      s: t.stats, label: `${teamCell(t.teamKey)}`, year: ss.year, live: ss.status !== "complete", m: teamMgr(t.teamKey) })));
+      s: t.stats, label: `${teamCell(t.teamKey)}`, name: `<span translate="no">${esc(t.teamName)}</span> <span class="small text-secondary">${ss.year}${ss.status !== "complete" ? "*" : ""}</span>`, year: ss.year, live: ss.status !== "complete", m: teamMgr(t.teamKey) })));
   items.sort((a, b) => {
     const va = mk.value(a.s), vb = mk.value(b.s);
     if (va == null) return 1; if (vb == null) return -1;
     return (dir === "asc" ? 1 : -1) * (va - vb);
   });
-  const href = (k, d, sc = scope) => `#/stats/${g.key}?sort=${k}&dir=${d}${sc === "season" ? "&scope=season" : ""}`;
-  const scopeSwitch = `<div class="btn-group" role="group" aria-label="Scope">
-    <a class="btn ${scope === "career" ? "active" : ""}" href="${href(key, dir, "career")}" ${scope === "career" ? `aria-current="true"` : ""}>Career</a>
-    <a class="btn ${scope === "season" ? "active" : ""}" href="${href(key, dir, "season")}" ${scope === "season" ? `aria-current="true"` : ""}>Single season</a></div>`;
-  const tbl = table([{ label: scope === "career" ? "Manager" : "Team" }, ...(scope === "season" ? [{ label: "Season", num: 1 }] : []),
-    ...cols.map((c) => ({ label: c.label, num: 1, sort: c.key, help: c.help }))],
-    items.map((x) => ({ cls: x.dim ? "text-secondary" : "", cells: [x.label, ...(scope === "season" ? [`${x.year}${x.live ? `<span class="visually-hidden"> in progress</span>*` : ""}`] : []), ...cols.map((c) => c.show(x.s))] })),
-    { sticky: true, sortState: { key, dir, href } });
-  const chart = g.key === "luck" ? `<div class="card mb-4"><div class="card-header"><div><h2 class="card-title">Who got lucky?</h2>
+  const href = (k, d, sc = scope, v = view) => `#/stats/${g.key}?sort=${k}&dir=${d}${sc === "season" ? "&scope=season" : ""}${v === "table" ? "&view=table" : ""}`;
+  const scopeSwitch = viewSwitch([["career", "Career", href(key, dir, "career")], ["season", "Single season", href(key, dir, "season")]], scope, "Scope");
+  const viewSw = viewSwitch([["rank", `${icon("list-numbers", "me-1")}Ranking`, href(key, dir, scope, "rank")], ["table", `${icon("table", "me-1")}Full table`, href(key, dir, scope, "table")]], view);
+
+  let main;
+  if (view === "table") {
+    main = `<p class="small text-secondary">Select a column name to sort.${scope === "career" ? ` Grey rows have under ${MIN_GAMES} games.` : " * Season in progress."}</p>` + table([{ label: scope === "career" ? "Manager" : "Team" }, ...(scope === "season" ? [{ label: "Season", num: 1 }] : []),
+      ...cols.map((c) => ({ label: c.label, num: 1, sort: c.key, help: c.help }))],
+      items.map((x) => ({ cls: x.dim ? "text-secondary" : "", cells: [x.label, ...(scope === "season" ? [`${x.year}${x.live ? `<span class="visually-hidden"> in progress</span>*` : ""}`] : []), ...cols.map((c) => c.show(x.s))] })),
+      { sticky: true, sortState: { key, dir, href } });
+  } else {
+    const chips = `<nav class="metric-chips" aria-label="Stat">${cols.map((c) => `<a href="${href(c.key, metric(c.key).better === "low" ? "asc" : "desc")}" class="${c.key === key ? "active" : ""}" ${c.key === key ? `aria-current="true"` : ""}>${c.label}</a>`).join("")}</nav>`;
+    const vals = items.map((x) => mk.value(x.s)).filter((v) => v != null);
+    const lo = Math.min(...vals), hi = Math.max(...vals);
+    const width = (v) => (v == null ? 0 : hi === lo ? 100 : Math.max(3, ((mk.better === "low" ? hi - v : v - lo) / (hi - lo)) * 100));
+    const list = items.filter((x) => mk.value(x.s) != null);
+    main = chips + `<div class="card"><div class="card-header"><div><h2 class="card-title">${mk.label}</h2><p class="card-subtitle">${mk.help}${mk.better === "low" ? " Lower is better." : ""}</p></div>
+      <div class="card-actions"><a class="small text-nowrap" href="${href(key, dir === "asc" ? "desc" : "asc")}">${icon(dir === "asc" ? "sort-ascending" : "sort-descending", "me-1")}${dir === "asc" ? "Lowest first" : "Highest first"}</a></div></div>
+      <ol class="rank-list">${list.map((x, i) => `<li class="${x.dim ? "dim" : ""}"><span class="pos">${i + 1}</span><span class="name">${scope === "career" ? `<span class="d-inline-flex align-items-center gap-2">${avatar(mgr(x.id), "avatar-xs")}${x.name}</span>` : x.name}</span>
+        <span class="meter" aria-hidden="true"><span data-w="${width(mk.value(x.s)).toFixed(1)}"></span></span><span class="val">${mk.show(x.s)}</span></li>`).join("")}</ol>
+      ${scope === "career" && list.some((x) => x.dim) ? `<div class="card-footer small text-secondary">Grey rows have under ${MIN_GAMES} games.</div>` : scope === "season" ? `<div class="card-footer small text-secondary">* Season in progress.</div>` : ""}</div>`;
+  }
+
+  let chart = "";
+  if (g.key === "luck") chart = `<div class="card mb-4"><div class="card-header"><div><h2 class="card-title">Who got lucky?</h2>
       <p class="card-subtitle">Actual win % against all play win % for every team season.</p></div></div><div class="card-body">${luckScatter(
-        H.seasons.flatMap((ss) => ss.teams.filter((t) => t.stats.games >= 4).map((t) => ({ s: t.stats, m: teamMgr(t.teamKey), year: ss.year, live: ss.status !== "complete" }))))}</div></div>` : "";
-  const glossary = `<div class="card mt-4"><div class="card-header"><h2 class="card-title">How these are calculated</h2></div>
-    <dl class="glossary">${cols.map((c) => `<div><dt>${c.label}</dt><dd>${c.help}</dd></div>`).join("")}</dl></div>`;
+        H.seasons.flatMap((ss) => ss.teams.filter((t) => t.stats.games >= 4).map((t) => ({ s: t.stats, m: teamMgr(t.teamKey), year: ss.year, live: ss.status !== "complete" }))))}</div></div>`;
+  if (g.key === "roster") {
+    const A = I.activity(H);
+    const word = Math.abs(A.r) < 0.15 ? "barely" : Math.abs(A.r) < 0.35 ? "a little" : "clearly";
+    const answer = Math.abs(A.r) < 0.15
+      ? `Not really. Busy and quiet managers win about as often: teams with ${f0(Math.ceil(A.split))} or more moves won ${pct(A.busyPct)} of their games, the rest ${pct(A.quietPct)}.`
+      : `${A.r > 0 ? "Somewhat, yes" : "If anything, it hurts"}: more moves go ${word} with ${A.r > 0 ? "more" : "fewer"} wins. Teams with ${f0(Math.ceil(A.split))} or more moves won ${pct(A.busyPct)} of their games, the rest ${pct(A.quietPct)}.`;
+    const n = A.pts.length, mx = A.pts.reduce((t, p) => t + p.moves, 0) / n, my = A.pts.reduce((t, p) => t + p.pct, 0) / n;
+    const sxx = A.pts.reduce((t, p) => t + (p.moves - mx) ** 2, 0), sxy = A.pts.reduce((t, p) => t + (p.moves - mx) * (p.pct - my), 0);
+    const slope = sxx ? sxy / sxx : 0;
+    chart = `<div class="card mb-4"><div class="card-header"><div><h2 class="card-title">Does being active pay off?</h2>
+      <p class="card-subtitle">Pickups plus trades against win % for every team season.</p></div></div><div class="card-body">
+      <p class="fw-medium text-pretty">${answer}</p>
+      ${scatter(A.pts.map((p) => ({ x: p.moves, y: p.pct, hollow: p.live, tip: esc(`${pct(p.pct)} win %|${mgr(p.managerId).name} · ${p.year}${p.live ? " (in progress)" : ""}\n${p.moves} moves`) })),
+        { xLabel: "Pickups plus trades", yLabel: "Win %", fy: pct, fx: (v) => f0(v), label: "Moves against win percentage for each team season", trend: { m: slope, b: my - slope * mx } })}
+      <p class="small text-secondary mt-2 mb-0">Each dot is one team season; hollow dots are in progress. The line is the overall trend (correlation ${f2(A.r)}).</p></div></div>`;
+  }
+  const glossary = `<details class="card mt-4 glossary-box"><summary>How these are calculated ${icon("chevron-down")}</summary>
+    <dl class="glossary">${cols.map((c) => `<div><dt>${c.label}</dt><dd>${c.help}</dd></div>`).join("")}</dl></details>`;
   return head + body(nav + `<p class="text-secondary mb-3 text-pretty">${g.intro}</p>${chart}
-    <div class="d-flex flex-wrap align-items-center gap-3 mb-3">${scopeSwitch}<span class="small text-secondary">Select a column name to sort.${scope === "career" ? ` Grey rows have under ${MIN_GAMES} games.` : " * Season in progress."}</span></div>
-    ${tbl}${glossary}`);
+    <div class="toolbar">${scopeSwitch}${viewSw}</div>
+    ${main}${glossary}`);
 }
 
-function pageRecords() {
+const RECORD_TABS = [["shotgun", "Shotgun", "beer"], ["games", "Games", "scoreboard"], ["players", "Players", "user"], ["seasons", "Seasons", "calendar"], ["streaks", "Streaks", "flame"], ["moves", "Draft and trades", "arrows-exchange"]];
+
+function pageRecords(tab = "shotgun") {
+  if (!RECORD_TABS.some(([k]) => k === tab)) tab = "shotgun";
   const R = records(H, 5);
   const gLink = (g) => `<a href="#/game/${g.id}" class="text-secondary text-nowrap">${g.year} · Week ${g.week}</a>`;
   const team = (s) => `<div class="fw-medium" translate="no">${esc(s.teamName)}</div><div class="small text-secondary" translate="no">${esc(mgr(s.managerId).name)}</div>`;
@@ -681,23 +1074,26 @@ function pageRecords() {
   const gRow = (g, v) => [`<span class="fw-bold">${v}</span>`, `<div translate="no">${esc(g.a.teamName)} <span class="num">${f2(g.a.score)}</span></div><div translate="no">${esc(g.b.teamName)} <span class="num">${f2(g.b.score)}</span></div>`, gLink(g)];
   const sRow = (x, v) => [`<span class="fw-bold">${v}</span>`, teamCell(x.t.teamKey), `<span class="text-secondary">${x.s.year}${x.s.status === "complete" ? "" : " (so far)"}</span>`];
   const card = (title, sub, headers, rows) => `<div class="col-lg-6">${table(headers.map((h, i) => ({ label: h, num: i === 0 })), rows, { title, sub })}</div>`;
+  const grid = (html) => `<div class="row row-cards">${html}</div>`;
   const streak = (x) => [`<span class="fw-bold">${x.s.n}</span>`, who(x.m.id, "avatar-xs"), `<span class="small text-secondary">${x.s.from.year} week ${x.s.from.week} to ${x.s.to.year} week ${x.s.to.week}</span>`];
   const pickRow = (p) => [`<span class="fw-bold">${f1(p.started)}</span>`, `<span class="fw-medium">${esc(p.name)}</span> ${posBadge(p.pos)}`, `<span class="small">Round ${p.round}, ${p.year}</span>`, teamCell(p.teamKey)];
+  const IX = I.scoreIndex(H);
+  const ixRow = (x) => [`<span class="fw-bold">${f0(x.index)}</span>`, team(sideOf(x.r)), `<span class="small text-secondary num">${f2(x.r.score)} vs ${f1(x.avg)} average</span>`, gLink(x.r.g)];
 
-  const tally = {};
-  for (const w of H.weekly) {
-    for (const x of w.low) (tally[x.managerId] ||= { lo: 0, hi: 0, worst: null }).lo += 1;
-    for (const x of w.high) (tally[x.managerId] ||= { lo: 0, hi: 0, worst: null }).hi += 1;
+  let html = "";
+  if (tab === "shotgun") {
+    const B = I.shotgunBoard(H).sort((a, b) => b.lo - a.lo || a.played - b.played);
+    const hot = B.filter((m) => m.played && m.clean === 0);
+    html = `<p class="text-secondary text-pretty">The lowest scorer every regular season week shotguns a beer. ${plural(H.weekly.length, "week")} so far.${hot.length ? ` Most recent: ${hot.map((m) => `<span translate="no" class="fw-medium">${esc(mgr(m.id).name)}</span>`).join(" and ")}.` : ""}</p>`
+      + table([{ label: "Manager" }, { label: `${icon("beer", "me-1")}Shotguns`, num: 1 }, { label: "Near misses", num: 1, help: "Weeks with the second lowest score: one spot from a shotgun." },
+        { label: "Most in a row", num: 1, help: "Most straight weeks as the shotgun, within one season." }, { label: "Clean streak", num: 1, help: "Weeks played since the last shotgun (or ever, if never)." },
+        { label: "Rate", num: 1, help: "Share of weeks played that ended in a shotgun." }, { label: `${icon("crown", "me-1")}Top scores`, num: 1 }, { label: "Weeks", num: 1 }],
+        B.map((m) => [`<span class="text-nowrap">${who(m.id, "avatar-xs")}</span>`, `<span class="fw-bold">${m.lo}</span>`, m.near, m.bestRun || "–",
+          m.clean ? `${m.clean}${m.lo === 0 ? ` <span class="small text-secondary">never</span>` : ""}` : `<span class="badge bg-red-lt">Now</span>`,
+          share(m.lo / Math.max(1, m.played)), m.hi, m.played]), { sticky: true });
   }
-  const weeksPlayed = (id) => H.weekly.filter((w) => H.finalGames.some((g) => g.year === w.year && g.week === w.week && g.type === "regular" && (g.a.managerId === id || g.b.managerId === id))).length;
-  const shotgunRows = Object.entries(tally).sort((a, b) => b[1].lo - a[1].lo || a[1].hi - b[1].hi)
-    .map(([id, t]) => [`<span class="text-nowrap">${who(id, "avatar-xs")}</span>`, `<span class="fw-bold">${t.lo}</span>`, t.hi, f0(weeksPlayed(id))]);
-  const shotgunBoard = table([{ label: "Manager" }, { label: `${icon("beer", "me-1")}Shotguns`, num: 1 }, { label: `${icon("crown", "me-1")}Top scores`, num: 1 }, { label: "Weeks played", num: 1 }], shotgunRows,
-    { title: "Shotgun leaderboard", sub: `Weeks as the league’s lowest scorer (and highest), all time. ${plural(H.weekly.length, "week")} so far.` });
-
-  return header("Record book", { lead: "The best, worst and strangest moments in league history. Regular season and title bracket games only." }) + body(`
-    ${section("Shotgun of the week", shotgunBoard)}
-    ${section("Single games", `<div class="row row-cards">
+  if (tab === "games") {
+    html = section("Single games", grid(`
       ${card("Highest scores", "", ["Points", "Team", "Opponent", "Game"], R.highScores.map(sideRow))}
       ${card("Lowest scores", "", ["Points", "Team", "Opponent", "Game"], R.lowScores.map(sideRow))}
       ${card("Lucky wins", "Lowest scores that still won.", ["Points", "Team", "Opponent", "Game"], R.luckyWins.map(sideRow))}
@@ -705,9 +1101,15 @@ function pageRecords() {
       ${card("Biggest blowouts", "", ["Margin", "Score", "Game"], R.blowouts.map((g) => gRow(g, f2(margin(g)))))}
       ${card("Closest games", "", ["Margin", "Score", "Game"], R.nailbiters.map((g) => gRow(g, f2(margin(g)))))}
       ${card("Shootouts", "Most combined points.", ["Total", "Score", "Game"], R.shootouts.map((g) => gRow(g, f2(g.a.score + g.b.score))))}
-      ${card("Best playoff games", "", ["Points", "Team", "Opponent", "Game"], R.playoffScores.map(sideRow))}
-    </div>`)}
-    ${section("Players and lineups", `<div class="row row-cards">
+      ${card("Best playoff games", "", ["Points", "Team", "Opponent", "Game"], R.playoffScores.map(sideRow))}`))
+      + section("Against the league that week", grid(`
+      ${card("Most dominant weeks", "Score as a share of that week’s league average (100 = average).", ["Index", "Team", "Score", "Game"], IX.best.slice(0, 5).map(ixRow))}
+      ${card("Weakest weeks", "Lowest scores relative to that week’s league average.", ["Index", "Team", "Score", "Game"], IX.worst.slice(0, 5).map(ixRow))}`),
+        "Raw points depend on the year’s scoring. Comparing each score with that week’s league average puts every season on the same footing.");
+  }
+  if (tab === "players") {
+    const L = I.loyalty(H);
+    html = grid(`
       ${card("Best player games", "Starters only.", ["Points", "Player", "Team", "Game"], R.playerGames.map((x) =>
         [`<span class="fw-bold">${f2(x.pts)}</span>`, `${esc(x.name)} ${posBadge(x.pos)}`, nm(x.side.teamName), gLink(x.g)]))}
       ${card("Left on the bench in a loss", "Best benched player in a game his team lost.", ["Points", "Player", "Team", "Lost by"], R.benchHeartbreak.map((x) =>
@@ -716,24 +1118,49 @@ function pageRecords() {
       ${card("Biggest lineup mistakes", "Most points lost by starting the wrong players in one game.", ["Lost", "Team", "Worst call", "Game"], R.blunders.map((x) =>
         [`<span class="fw-bold">${f1(x.r.missed)}</span>`, team(x.me), `<span class="small">Benched ${esc(x.r.worstSwap.benched.name)} (${f1(x.r.worstSwap.benched.pts)}) for ${esc(x.r.worstSwap.started.name)} (${f1(x.r.worstSwap.started.pts)})</span>`, gLink(x.g)]))}
       ${card("Sharpest lineups in a season", "Lineup efficiency over a full season.", ["Efficiency", "Team", "Season"], R.bestEff.map((x) => sRow(x, share(x.t.stats.eff))))}
-    </div>`)}
-    ${section("Seasons", `<div class="row row-cards">
+      ${card("Most loyal", "Same manager, most seasons and weeks on the roster.", ["Seasons", "Player", "Manager", "Weeks"], L.loyal.slice(0, 5).map((x) =>
+        [`<span class="fw-bold">${x.seasons}</span>`, `${esc(x.name)} ${posBadge(x.pos)}`, who(x.managerId, "avatar-xs"), `${x.weeks} <span class="small text-secondary">${f0(x.pts)} pts started</span>`]))}
+      ${card("Most traveled", "Rostered by the most different managers.", ["Managers", "Player", "Rostered by"], L.traveled.slice(0, 5).map((x) =>
+        [`<span class="fw-bold">${x.managers.length}</span>`, `${esc(x.name)} ${posBadge(x.pos)}`, `<span class="small">${x.managers.map((id) => nm(mgr(id).name)).join(", ")}</span>`]))}`);
+  }
+  if (tab === "seasons") {
+    html = grid(`
       ${card("Most points per game", "", ["Per game", "Team", "Season"], R.seasonPF.map((x) => sRow(x, f2(x.t.stats.ppg))))}
+      ${card("Best against the league", "Average weekly score as a share of the league average (100 = average).", ["Index", "Team", "Season"],
+        IX.seasons.slice(0, 5).map((x) => [`<span class="fw-bold">${f1(x.index)}</span>`, teamCell(x.teamKey), `<span class="text-secondary">${x.year}${H.teamIndex[x.teamKey].season.status === "complete" ? "" : " (so far)"}</span>`]))}
       ${card("Toughest schedules", "Most points allowed per game.", ["Per game", "Team", "Season"], R.seasonPA.map((x) => sRow(x, f2(x.t.stats.papg))))}
       ${card("Luckiest seasons", "Most wins above what the scores deserved.", ["Luck", "Team", "Season"], R.luckiest.map((x) => sRow(x, signed(x.t.stats.luck))))}
       ${card("Unluckiest seasons", "Most wins below what the scores deserved.", ["Luck", "Team", "Season"], R.unluckiest.map((x) => sRow(x, signed(x.t.stats.luck))))}
-      ${card("Busiest on the wire", "Pickups plus trades.", ["Moves", "Team", "Season"], R.mostMoves.map((x) => sRow(x, x.t.stats.adds + x.t.stats.trades)))}
-    </div>`)}
-    ${section("Streaks", `<div class="row row-cards">
+      ${card("Busiest on the wire", "Pickups plus trades.", ["Moves", "Team", "Season"], R.mostMoves.map((x) => sRow(x, x.t.stats.adds + x.t.stats.trades)))}`);
+  }
+  if (tab === "streaks") {
+    html = grid(`
       ${card("Longest winning streaks", "", ["Wins", "Manager", "From"], R.winStreaks.map(streak))}
-      ${card("Longest losing streaks", "", ["Losses", "Manager", "From"], R.lossStreaks.map(streak))}
-    </div>`)}
-    ${section("Draft", `<div class="row row-cards">
-      ${card("Steals", "Round 6 or later, by points scored as a starter for the team that drafted him.", ["Points", "Player", "Pick", "Drafted by"], R.steals.map(pickRow))}
-      ${card("Busts", "Rounds 1 and 2, fewest points as a starter for the team that drafted him.", ["Points", "Player", "Pick", "Drafted by"], R.busts.map(pickRow))}
-    </div>`, "Completed seasons only.")}
-  `);
+      ${card("Longest losing streaks", "", ["Losses", "Manager", "From"], R.lossStreaks.map(streak))}`);
+  }
+  if (tab === "moves") {
+    const TR = I.tradingRecords(H);
+    const bestTrades = [...TR.trades].filter((t) => t.winner).sort((a, b) => b.gap - a.gap).slice(0, 5);
+    const allPickups = H.seasons.flatMap((s) => I.pickups(H, s.year)).sort((a, b) => b.pts - a.pts).slice(0, 5);
+    html = section("Trading records", table([{ label: "Manager" }, { label: "Trades", num: 1 }, { label: "Won", num: 1 }, { label: "Lost", num: 1 }, { label: "Even", num: 1 },
+      { label: "Net points", num: 1, help: "Starter points from players received minus starter points from players sent away, after each trade." }],
+      [...TR.list].sort((a, b) => b.net - a.net).map((x) => [`<span class="text-nowrap">${who(x.id, "avatar-xs")}</span>`, x.trades, x.w, x.l, x.even,
+        `<span class="fw-medium ${x.net > 0.5 ? "text-green" : x.net < -0.5 ? "text-red" : ""}">${signed(x.net, f0)}</span>`]), { sticky: true }),
+      "Each trade is won by the side whose new players scored more as its starters afterwards. Within 10% is even.")
+      + section("Best of", grid(`
+      ${card("Most lopsided trades", "", ["Margin", "Winner", "Got", "When"], bestTrades.map((t) => {
+        const w = t.sides.find((x) => x.teamKey === t.winner);
+        return [`<span class="fw-bold">${f0(t.gap)}</span>`, teamCell(t.winner), `<span class="small">${w.items.map((x) => esc(x.name)).join(", ")}</span>`, `<a href="#/season/${t.year}/moves" class="text-secondary text-nowrap">${t.year} · Week ${t.week}</a>`];
+      }))}
+      ${card("Best pickups ever", "Points as a starter after being added.", ["Points", "Player", "Team", "Added"], allPickups.map((p) =>
+        [`<span class="fw-bold">${f1(p.pts)}</span>`, `${esc(p.name)} ${posBadge(p.pos)}`, teamCell(p.teamKey), `<span class="text-secondary text-nowrap">${p.year} · Week ${p.week}</span>`]))}
+      ${card("Draft steals", "Round 6 or later, by points as a starter for the team that drafted him.", ["Points", "Player", "Pick", "Drafted by"], R.steals.map(pickRow))}
+      ${card("Draft busts", "Rounds 1 and 2, fewest points as a starter for the team that drafted him.", ["Points", "Player", "Pick", "Drafted by"], R.busts.map(pickRow))}`), "Draft results use completed seasons only.");
+  }
+  return header("Record book", { lead: "The best, worst and strangest moments in league history. Regular season and title bracket games only." })
+    + body(tabs(RECORD_TABS.map(([k, l, ic]) => [k, l, ic, `#/records/${k}`]), tab) + html);
 }
+const sideOf = (r) => (r.g.a.teamKey === r.teamKey ? r.g.a : r.g.b);
 
 function pageH2H() {
   const list = Object.values(H.managers).sort((a, b) => a.name.localeCompare(b.name));
@@ -764,12 +1191,16 @@ function pageGame(id) {
   const g = H.games.find((x) => x.id === id);
   if (!g) return notFound();
   const row = H.rows.filter((r) => r.g === g);
+  const L = !g.final ? DATA.live?.[g.year] : null;
+  const liveGame = L && L.week === g.week ? L.games.find((x) => x.a === g.a.teamKey || x.b === g.a.teamKey) : null;
   const col = (s, o) => {
     const won = s.score > o.score;
     const r = row.find((x) => x.teamKey === s.teamKey);
     const starters = (s.lineup || []).filter((p) => p.starter), bench = (s.lineup || []).filter((p) => !p.starter);
+    const hasProj = (s.lineup || []).some((p) => p.proj != null);
+    const nc = hasProj ? 4 : 3;
     const rows = (list) => list.map((p) => `<tr><td class="w-1">${posBadge(p.pos)}</td>
-      <td>${esc(p.name)} <span class="small text-secondary">${esc(p.nfl)}</span></td><td class="text-end num fw-medium">${f2(p.pts)}</td></tr>`).join("");
+      <td>${esc(p.name)} <span class="small text-secondary">${esc(p.nfl)}</span></td>${hasProj ? `<td class="text-end num small text-secondary">${p.proj != null ? f1(p.proj) : ""}</td>` : ""}<td class="text-end num fw-medium">${f2(p.pts)}</td></tr>`).join("");
     return `<div class="col-lg-6"><div class="card h-100">
       <div class="card-header"><div><h2 class="card-title" translate="no">${esc(s.teamName)}</h2><p class="card-subtitle">${mlink(s.managerId)}</p></div>
         <div class="card-actions text-end">${won ? `<span class="badge bg-green-lt mb-1">${icon("check")} Won</span>` : ""}<div class="h1 m-0 num">${f2(s.score)}</div></div></div>
@@ -777,15 +1208,15 @@ function pageGame(id) {
         ? `Left ${f1(r.missed)} points on the bench. Biggest miss: ${esc(r.worstSwap.benched.name)} (${f1(r.worstSwap.benched.pts)}) sat while ${esc(r.worstSwap.started.name)} (${f1(r.worstSwap.started.pts)}) started.`
         : `${icon("check")} Perfect lineup: no benched player outscored a starter at his position.`}</div>` : ""}
       ${s.lineup?.length ? `<div class="table-responsive"><table class="table table-vcenter card-table table-sm">
-        <thead><tr><th colspan="3">Starters</th></tr></thead><tbody>${rows(starters)}</tbody>
-        ${bench.length ? `<thead><tr><th colspan="3">Bench</th></tr></thead><tbody class="text-secondary">${rows(bench)}</tbody>` : ""}</table></div>`
+        <thead><tr><th colspan="${nc - (hasProj ? 2 : 1)}">Starters</th>${hasProj ? `<th class="text-end fw-normal" title="Sleeper’s projection before the game">Proj</th>` : ""}<th class="text-end">Pts</th></tr></thead><tbody>${rows(starters)}</tbody>
+        ${bench.length ? `<thead><tr><th colspan="${nc}">Bench</th></tr></thead><tbody class="text-secondary">${rows(bench)}</tbody>` : ""}</table></div>`
         : `<div class="card-body text-secondary">No lineup data for this game.</div>`}
     </div></div>`;
   };
   return header(`${g.year} week ${g.week}${statusBadge(g)}`, {
     pretitle: `<a href="#/season/${g.year}/weeks">${g.year} weeks</a>`,
-    lead: `Decided by ${f2(margin(g))} points${g.type === "playoff" ? " in the playoffs" : ""}.`,
-  }) + body(`<div class="row row-cards">${col(g.a, g.b)}${col(g.b, g.a)}</div>`);
+    lead: g.final ? `Decided by ${f2(margin(g))} points${g.type === "playoff" ? " in the playoffs" : ""}.` : "In progress.",
+  }) + body(`${liveGame ? `<div class="card mb-4">${matchupRow(liveGame, L.started)}</div>` : ""}<div class="row row-cards">${col(g.a, g.b)}${col(g.b, g.a)}</div>`);
 }
 
 const notFound = () => body(empty("map-question", "We couldn’t find that page", "The link may be from an older version of the site.", `<a class="btn btn-primary" href="#/">Go to the home page</a>`));
@@ -825,7 +1256,7 @@ const TITLES = { whatif: "What if", "": "Home", seasons: "Seasons", season: "Sea
 
 // One analytics page view per page visited (not per live refresh). Routes are grouped by page
 // type ("/season/[year]/[tab]") so the dashboard can total them; the path keeps the details.
-const ROUTE_SHAPES = { season: "/season/[year]/[tab]", manager: "/manager/[id]", stats: "/stats/[group]", game: "/game/[id]", whatif: "/whatif/[year]" };
+const ROUTE_SHAPES = { season: "/season/[year]/[tab]", records: "/records/[tab]", managers: "/managers/[tab]", manager: "/manager/[id]", stats: "/stats/[group]", game: "/game/[id]", whatif: "/whatif/[year]" };
 function trackPageview(page, path) {
   window.va?.("pageview", { route: ROUTE_SHAPES[page] || path || "/", path: path || "/" });
 }
@@ -842,11 +1273,16 @@ function route({ keepScroll = false } = {}) {
   const [, page = "", a, b] = path.split("/");
   const q = new URLSearchParams(query);
   const pages = {
-    "": pageHome, seasons: pageSeasons, season: () => pageSeason(a, b, q), managers: pageManagers,
-    manager: () => pageManager(a), stats: () => pageStats(a, q), whatif: () => pageWhatIf(a, q), records: pageRecords, h2h: pageH2H, game: () => pageGame(a),
+    "": pageHome, seasons: pageSeasons, season: () => pageSeason(a, b, q), managers: () => pageManagers(a),
+    manager: () => pageManager(a, b, q), stats: () => pageStats(a, q), whatif: () => pageWhatIf(a, q), records: () => pageRecords(a), h2h: pageH2H, game: () => pageGame(a),
   };
   app.innerHTML = (pages[page] || notFound)();
   for (const el of app.querySelectorAll("[data-w]")) el.style.width = `${el.dataset.w}%`;
+  // Bring the active tab into view when the tab row scrolls sideways.
+  for (const ul of app.querySelectorAll(".nav-segmented-wrap, .view-switch, .metric-chips")) {
+    const on = ul.querySelector(".active");
+    if (on && ul.scrollWidth > ul.clientWidth) ul.scrollLeft = on.offsetLeft - ul.offsetLeft - ul.clientWidth / 2 + on.offsetWidth / 2;
+  }
   for (const key of open) { const d = app.querySelector(`details[data-key="${CSS.escape(key)}"]`); if (d) d.open = true; }
   if (focusKey) app.querySelector(`[data-key="${CSS.escape(focusKey)}"] summary`)?.focus({ preventScroll: true });
   const navKey = { season: "seasons", manager: "managers", game: "seasons" }[page] ?? page;
@@ -911,7 +1347,8 @@ async function refresh() {
     lastLoad = Date.now();
     if (next) {
       const first = !H;
-      const sameData = DATA && etag && JSON.stringify(next.seasons) === JSON.stringify(DATA.seasons) && JSON.stringify(next.race) === JSON.stringify(DATA.race) && JSON.stringify(next.whatIf) === JSON.stringify(DATA.whatIf);
+      const same = (k) => JSON.stringify(next[k]) === JSON.stringify(DATA[k]);
+      const sameData = DATA && etag && ["seasons", "race", "whatIf", "raceHistory", "live"].every(same);
       if (firstBuild === undefined) firstBuild = next.build;
       else if (next.build && next.build !== firstBuild) newVersion = true;
       DATA = next;

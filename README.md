@@ -37,7 +37,9 @@ phone / browser ──GET /api/league──▶ API (Node) ──SQL──▶ Pos
 site/                 the front end (static files only)
   index.html, styles.css, favicon.svg, apple-touch-icon.png, manifest.webmanifest, icons/
   js/                 app.js (UI + polling), stats.js (history math, also used by the server),
-                      metrics.js (every stat's name, definition and format), theme.js
+                      metrics.js (every stat's name, definition and format), insights.js (deeper
+                      analysis: recaps, draft grades, trade verdicts, pickups, Elo, profiles),
+                      charts.js (small SVG charts), theme.js
   vendor/             Tabler 1.8.1 + Tabler Icons 3.55.0
 server/               the back end
   schema.sql          tables
@@ -45,7 +47,9 @@ server/               the back end
   sleeper.js          reads Sleeper and normalizes a season
   sync.js             when and how the database is synced; recomputes the playoff race
   store.js            writes seasons to SQL, reads the league back out
-  race.js             playoff odds and scenarios
+  race.js             playoff, bye and title odds, schedule strength, scenarios
+  history.js          the odds as they stood after each final week
+  live.js             the week being played: projected and live win chances, shotgun forecast
   handler.js          GET /api/league (ETag/304) and /api/health
   local.js            plain Node HTTP server for Docker (port 3000)
 api/                  Vercel serverless entry points (league.js, health.js)
@@ -129,8 +133,29 @@ Leaders need at least 10 regular season games (`MIN_GAMES` in `app.js`).
   and which other games to root for.
 - **Live games:** games being played count as undecided until Sleeper finalizes the week, then the odds update.
 
+- **Title and final odds:** each simulated season continues into the playoff bracket (byes for the top 2;
+  1 seed plays the 4/5 winner, 2 seed the 3/6 winner), with games drawn from the same scoring model.
+- **Schedule left:** the average scoring of the opponents a team still has to play.
+- **Odds by week:** `server/history.js` reruns the race as it stood after every final regular season week
+  (5,000 runs, odds only) and stores it in `race_history`, once per week. The standings and race tables show it
+  as a sparkline.
+
 Seeding follows this league's Sleeper settings: record, then points for, with no divisions and no median game.
 If those settings change, update `playoffRace` in `server/race.js`.
+
+## This week: projections and live win chances
+
+Each sync also pulls Sleeper's weekly player projections and the NFL schedule. Both are unofficial Sleeper
+endpoints, so if they fail the site falls back to each team's season scoring.
+
+- Projections are scored with the league's own scoring settings (kickers use Sleeper's PPR number), stored in
+  `projections` for every week of every Sleeper season (a few weeks per sync to start, then the current week
+  every 30 minutes). They also give each player's NFL team that week, which fixes the NFL team on old lineups.
+- `server/live.js` computes the week being played: projected final = points so far plus each starter's remaining
+  projection (all of it before kickoff, about half during his game, none after). Win chance and the shotgun
+  forecast (each team's chance of the lowest and highest score) come from that, with more uncertainty for more
+  points still to come. Stored in `live_week`; shown on the home page, the week's recap and the game page.
+- Start/sit "gut calls" (Stats and awards → Lineup calls) compare lineups with the projections.
 
 ## What if
 
@@ -143,13 +168,33 @@ The **What if** page in the main menu (also a tab on each season page; computed 
   random. Shows average record, schedule luck (actual wins minus average), playoff and top seed odds, and the
   usual range of finishes. The random seed is fixed per season, so the numbers don't change between visits.
 
-Both use only final regular season weeks, so during the season they cover the weeks played so far.
+- **Perfect lineups:** same opponents, but both teams start their best possible lineup every week
+  (computed in the browser from the stored lineups).
+
+All three use only final regular season weeks, so during the season they cover the weeks played so far.
+
+## Deeper analysis (site/js/insights.js)
+
+Computed in the browser from the same payload, so nothing extra is stored:
+
+- **Weekly recap** (season → Weeks): shotgun, top score, blowout, closest game, luckiest win, toughest loss,
+  costliest bench call, best player; plus a teams × weeks **heat map** of weekly scoring rank.
+- **Draft report card** (season → Draft): each pick's points as a starter for the team that drafted him,
+  against the average of the picks six either side; team grades A to F within each draft.
+- **Moves** (season → Moves): trade verdicts (points the received players scored as starters afterwards) and
+  the best pickups, read from week-to-week rosters (a player who appears on a team that didn't draft or trade for him).
+- **Record book** tabs: shotgun leaderboard with near misses and streaks; scores against that week's league
+  average; most loyal and most traveled players; all-time trading records.
+- **Managers:** Elo ranking (K = 24, a quarter of the way back to 1,500 between seasons), and on each manager's
+  page a five-trait profile (drafting, lineups, trading, luck, consistency, as percentiles) with a compare picker.
+- **Stats:** each group is a ranking you can switch stat by stat, or a full table; Roster moves answers
+  "does being active pay off?" with a scatter and a plain-English answer.
 
 ## Shotgun of the week
 
 The lowest scorer of every final regular season week shotguns a beer. The home page shows the latest week's
 shotgun and top score (plus, while games are live, who's lowest so far), each season's Weeks tab lists every week,
-and the Record book has the all-time shotgun leaderboard. Computed in `weeklyHighLow` in `site/js/stats.js`.
+the home page's shotgun watch gives each team's chance of being next, and the Record book has the all-time shotgun leaderboard. Computed in `weeklyHighLow` in `site/js/stats.js`.
 
 ## Analytics
 

@@ -4,15 +4,21 @@
 // the season, 30 minutes in the offseason. Syncs are triggered by visitors' requests
 // (no cron needed), and a Postgres advisory lock makes sure only one runs at a time.
 import { db, tx, config, getState, setState, bumpVersion, insertMany } from "./db.js";
-import { fetchNflState, fetchPlayers, leagueChain, loadSeason } from "./sleeper.js";
+import { fetchNflState, fetchPlayers, leagueChain, loadSeason, fetchProjections, fetchNflSchedule } from "./sleeper.js";
 import { writeSeason, readLeague } from "./store.js";
 import { playoffRace } from "./race.js";
 import { whatIf } from "./whatif.js";
+import { historyWeeks, raceAfterWeek } from "./history.js";
+import { liveWeek } from "./live.js";
 import { buildHistory } from "../site/js/stats.js";
 
 const MIN = 60_000;
 const PLAYERS_MAX_AGE = 24 * 60 * MIN;     // Sleeper asks for at most one full player pull a day
 const PLAYERS_RETRY = 60 * MIN;            // if a new player shows up, allow an early refresh hourly
+const PROJ_REFRESH = 30 * MIN;             // projections for the week being played
+const PROJ_BACKFILL = 6;                   // older weeks fetched per sync, so no one sync runs long
+// Bump when the stored shape of a season changes: every Sleeper season is then reloaded once.
+const SYNC_VERSION = "2";
 
 export function staleAfter(mode) {
   return mode === "live" ? MIN : mode === "season" ? 5 * MIN : 30 * MIN;
@@ -26,6 +32,7 @@ export async function syncIfStale({ force = false } = {}) {
   // A season without its "what if" numbers (new deploy, or an archive just reloaded) also needs a sync.
   const missing = Number((await pool.query("SELECT count(*) AS n FROM seasons s LEFT JOIN what_if w USING (year) WHERE w.year IS NULL")).rows[0].n);
   if (missing) force = true;
+  if ((await getState(pool, "sync_version"))?.value !== SYNC_VERSION) force = true;
   if (!force && age < staleAfter(mode)) return { synced: false, mode };
 
   const c = await pool.connect();
@@ -41,6 +48,28 @@ export async function syncIfStale({ force = false } = {}) {
     }
   } finally {
     c.release();
+  }
+}
+
+// Fetch projections for weeks not stored yet (a few per sync), and refresh the week being played.
+async function syncProjections(c, scoring) {
+  const weeks = (await c.query(`SELECT DISTINCT g.year, g.week, bool_and(g.final) AS final, s.current_week
+      FROM games g JOIN seasons s USING (year) WHERE s.platform = 'sleeper' GROUP BY g.year, g.week, s.current_week`)).rows;
+  const got = Object.fromEntries((await c.query("SELECT year, week, fetched_at FROM projection_weeks")).rows.map((r) => [`${r.year}-${r.week}`, r.fetched_at]));
+  const todo = [];
+  for (const w of weeks) {
+    const at = got[`${w.year}-${w.week}`];
+    if (!at) todo.push(w);
+    else if (!w.final && Date.now() - new Date(at).getTime() > PROJ_REFRESH) todo.unshift(w);
+  }
+  for (const w of todo.slice(0, PROJ_BACKFILL)) {
+    const rows = await fetchProjections(w.year, w.week, scoring[w.year] || {});
+    await tx(async (t) => {
+      await t.query("DELETE FROM projections WHERE year = $1 AND week = $2", [w.year, w.week]);
+      if (rows.length) await insertMany(t, "projections", ["year", "week", "player_id", "pts", "nfl_team"], rows.map(([id, pts, team]) => [w.year, w.week, id, pts, team]));
+      await t.query(`INSERT INTO projection_weeks (year, week, fetched_at) VALUES ($1, $2, now())
+        ON CONFLICT (year, week) DO UPDATE SET fetched_at = now()`, [w.year, w.week]);
+    });
   }
 }
 
@@ -84,27 +113,47 @@ async function runSync(c) {
     return found;
   };
 
+  const upToDate = (await getState(c, "sync_version"))?.value === SYNC_VERSION;
   const toWrite = chain.filter((lg) => lg.status !== "pre_draft" &&
-    !(stored[lg.season]?.status === "complete" && stored[lg.season]?.source_league_id === lg.league_id));
+    !(upToDate && stored[lg.season]?.status === "complete" && stored[lg.season]?.source_league_id === lg.league_id));
   const seasons = [];
   for (const lg of toWrite) seasons.push({ lg, s: await loadSeason(lg, nflState, getPlayers) });
 
   await tx(async (t) => {
     for (const { lg, s } of seasons) await writeSeason(t, s, { sourceLeagueId: lg.league_id });
     await setState(t, "head_league_id", chain[0].league_id);
+    await setState(t, "sync_version", SYNC_VERSION);
   });
+
+  // Sleeper's projections, a week at a time (unofficial endpoint: a failure only means no projections).
+  const scoring = Object.fromEntries(chain.map((lg) => [Number(lg.season), lg.scoring_settings || {}]));
+  await syncProjections(c, scoring).catch((e) => console.warn("projections:", e.message));
 
   // Playoff race for any season still being played, from the freshly stored data.
   const league = await readLeague(db()); // the pool: readLeague runs its queries in parallel
   const managers = { managers: league.managers };
   const H = buildHistory(league.seasons, managers);
   const current = H.seasons.filter((s) => s.status === "in_season");
+  const schedules = {};
+  for (const s of current) schedules[s.year] = await fetchNflSchedule(s.year).catch(() => null);
+  // Odds after each final week, for any week not stored yet.
+  const have = new Set((await c.query("SELECT year, week FROM race_history")).rows.map((r) => `${r.year}-${r.week}`));
+  const history = [];
+  for (const s of league.seasons) for (const w of historyWeeks(s)) if (!have.has(`${s.year}-${w}`)) history.push([s.year, w, raceAfterWeek(s, w)]);
   await tx(async (t) => {
     await t.query("DELETE FROM playoff_race WHERE NOT (year = ANY($1))", [current.map((s) => s.year)]);
     for (const s of current) {
       const race = playoffRace(s, (k) => H.teamIndex[k].team.stats);
       await t.query(`INSERT INTO playoff_race (year, result, computed_at) VALUES ($1, $2, now())
         ON CONFLICT (year) DO UPDATE SET result = EXCLUDED.result, computed_at = now()`, [s.year, JSON.stringify(race)]);
+    }
+    if (history.length) await insertMany(t, "race_history", ["year", "week", "result"], history.map(([y, w, r]) => [y, w, JSON.stringify(r)]));
+    await t.query("DELETE FROM live_week WHERE NOT (year = ANY($1))", [current.map((s) => s.year)]);
+    for (const s of current) {
+      const lw = liveWeek(league.seasons.find((x) => x.year === s.year), { schedule: schedules[s.year], teamMean: (k) => H.teamIndex[k]?.team.stats.ppg });
+      if (lw) await t.query(`INSERT INTO live_week (year, result, computed_at) VALUES ($1, $2, now())
+        ON CONFLICT (year) DO UPDATE SET result = EXCLUDED.result, computed_at = now()`, [s.year, JSON.stringify(lw)]);
+      else await t.query("DELETE FROM live_week WHERE year = $1", [s.year]);
     }
     // What if: every season, from the stored games (cheap: about 20 ms a season).
     for (const s of league.seasons) {

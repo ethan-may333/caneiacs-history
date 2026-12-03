@@ -60,7 +60,7 @@ export function buildHistory(seasons, managerConfig) {
   return h;
 }
 
-const norm = (name) => String(name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+export const norm = (name) => String(name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 
 function draftedNames(seasons) {
   const out = {};
