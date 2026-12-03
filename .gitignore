@@ -1,0 +1,12 @@
+node_modules/
+.env
+.env.*
+.vercel/
+# Raw ESPN downloads contain members' full names and ESPN account ids: local only.
+raw/
+.vercel
+.env*
+
+# The global "Icon?" rule matches this folder on case-insensitive macOS.
+!site/icons/
+!site/icons/*.png

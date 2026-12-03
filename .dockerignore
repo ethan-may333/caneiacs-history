@@ -1,0 +1,8 @@
+.git
+.env
+.vercel
+node_modules
+raw/
+scripts/
+docs/
+*.md

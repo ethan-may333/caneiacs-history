@@ -1,0 +1,166 @@
+# Caneiacs league history
+
+The league's whole history: champions, all-time standings, every season (standings, weekly results,
+playoffs, draft, trades), manager pages, a head-to-head grid, a record book, stats, and a live playoff race.
+The UI uses [Tabler](https://github.com/tabler/tabler) (MIT), vendored in `site/vendor/` so nothing loads from a CDN.
+It is built for phones first (iPhone Safari/Chrome) and can be added to the home screen.
+
+## How it fits together
+
+```
+phone / browser ──GET /api/league──▶ API (Node) ──SQL──▶ Postgres
+   site/ (front end only)              server/                ▲
+                                          └── syncs from Sleeper when the data is stale
+```
+
+- **The database is the source of truth.** Postgres holds every season, team, game, lineup, draft pick, trade,
+  the Sleeper player list, and the computed playoff race (`server/schema.sql`).
+- **The front end only reads the API.** `site/` is static HTML/JS; it never talks to Sleeper. It calls
+  `/api/league` and re-asks on the interval the server suggests. Unchanged data comes back as an empty 304.
+- **Sync on demand, no cron.** When a request finds the data stale, the API pulls Sleeper into the database
+  first: after 1 minute while games are scoring, 5 minutes otherwise in season, 30 minutes in the offseason.
+  A Postgres advisory lock keeps it to one sync at a time. Finished seasons are stored once and never re-pulled.
+  The Sleeper player list (~15 MB) is refreshed at most daily, as Sleeper asks.
+- **New seasons appear on their own.** When the league renews, the sync finds the new Sleeper league through a
+  member's league list and follows `previous_league_id` back, so the league id in `data/league.json` never changes.
+- **ESPN 2024** (old league `712715887`; ESPN deleted its 2025 season) is archived in `data/archive/espn-2024.json`
+  and loaded into the database whenever that file or `data/managers.json` changes. The raw ESPN responses are kept
+  locally in `raw/` and are not committed: they include members' full names and ESPN account ids. The committed data
+  uses first name + last initial, and ESPN account ids are replaced with a one-way hash.
+
+## Layout
+
+```
+site/                 the front end (static files only)
+  index.html, styles.css, favicon.svg, apple-touch-icon.png, manifest.webmanifest, icons/
+  js/                 app.js (UI + polling), stats.js (history math, also used by the server),
+                      metrics.js (every stat's name, definition and format), theme.js
+  vendor/             Tabler 1.8.1 + Tabler Icons 3.55.0
+server/               the back end
+  schema.sql          tables
+  db.js               connection, schema setup, seeding from data/
+  sleeper.js          reads Sleeper and normalizes a season
+  sync.js             when and how the database is synced; recomputes the playoff race
+  store.js            writes seasons to SQL, reads the league back out
+  race.js             playoff odds and scenarios
+  handler.js          GET /api/league (ETag/304) and /api/health
+  local.js            plain Node HTTP server for Docker (port 3000)
+api/                  Vercel serverless entry points (league.js, health.js)
+data/                 league.json (title + Sleeper league id), managers.json, archive/*.json (ESPN)
+scripts/import_espn.py   ESPN fetch + normalize (Python standard library only)
+docker/               nginx config + security headers
+Dockerfile            front end image (unprivileged nginx, proxies /api)
+Dockerfile.api        API image (Node, non-root)
+docker-compose.yml    db, api, web; espn-import (profile "tools"); tunnel (profile "tunnel")
+vercel.json           hosting config + security headers
+```
+
+## Run it locally (Docker)
+
+```sh
+cd ~/Developer/projects/personal/caneiacs-history
+echo "DB_PASSWORD=$(openssl rand -hex 24)" > .env   # first time only; .env is gitignored
+docker compose up -d --build        # http://localhost:8088
+docker compose down                 # keeps the database volume; add -v to wipe it
+```
+
+Three containers: Postgres (not exposed), the API, and nginx serving `site/` and proxying `/api`.
+All run with dropped capabilities and no-new-privileges; the API and web containers have read-only filesystems,
+and the site is bound to localhost. Set `PORT=9000` in `.env` to use another port.
+
+Look inside the database: `docker compose exec db psql -U league -d league`.
+Force a sync: `docker compose exec api npm run sync`.
+
+## Hosting (free): Vercel + Neon Postgres
+
+- **Vercel Hobby** serves `site/` from its CDN and runs `api/*.js` as serverless functions. Free, HTTPS, fast on phones.
+- **Neon** (added through Vercel's Storage tab) is the free Postgres database; Vercel puts its connection string in
+  `DATABASE_URL`. Neon's free tier sleeps when idle, so the first visit after a quiet spell takes a second or two.
+
+One-time setup:
+
+```sh
+npx vercel login
+npx vercel link                       # create the project "caneiacs-history"
+# Vercel dashboard → the project → Storage → Create → Neon (free) → connect to all environments
+npx vercel env pull .env.local        # optional, for running the API against Neon locally
+npx vercel deploy --prod
+```
+
+Updating later: `npx vercel deploy --prod`. Editing `data/managers.json` or adding an archive file and deploying
+reloads them into the database on the next request.
+
+Security: strict Content-Security-Policy (only this site plus Sleeper's avatar images), no framing, no referrer,
+`noindex` everywhere plus `robots.txt`, and the API only accepts GET/HEAD and reads with a fixed set of queries
+(no user input reaches SQL). The link is unlisted rather than password-protected; it only shows league stats.
+
+## Stats
+
+Every stat is defined once in `site/js/metrics.js`: its label, the plain-language definition shown on the
+Stats page, how it's formatted and whether higher or lower is better. Tables, leaderboards, manager pages and
+the glossary all read from that list. The math lives in `site/js/stats.js`, where each game becomes one row per
+team. Season and career numbers are the same calculation run over different rows.
+
+Combined stats worth knowing:
+
+- **All play / expected wins / luck**: your record if you'd played every team every week, and how many wins your
+  schedule gave or took away.
+- **Lineup efficiency / bench points**: points lost by starting the wrong player at a position.
+- **From the draft vs pickups**: where each team's starting points came from.
+- **Power rating** (Oberon Mt. formula) and **clutch** (playoff scoring minus regular season scoring).
+
+Leaders need at least 10 regular season games (`MIN_GAMES` in `app.js`).
+
+## Playoff race
+
+`server/race.js` computes the race after every sync and stores it in the database; it powers the season's **Playoff race** tab and the race table on the home page.
+
+- **Odds:** 20,000 simulated finishes of the remaining regular season games. Each team's scores are drawn
+  from its scoring this season, pulled slightly toward the league average. The random seed is fixed, so the
+  numbers don't wobble between refreshes.
+- **Clinched / eliminated:** exact. Every win/loss outcome of the remaining games is checked (up to 18 games;
+  before that, safe bounds are used). A team is "clinched" only if it's in under every outcome even when it
+  loses the points-for tiebreaker, so a clinch is never wrong.
+- **What a team needs:** whether it controls its own destiny, the rival losses it must have, combinations that
+  get it in if it wins out, the results that clinch or eliminate it this week, its odds with a win or a loss,
+  and which other games to root for.
+- **Live games:** games being played count as undecided until Sleeper finalizes the week, then the odds update.
+
+Seeding follows this league's Sleeper settings: record, then points for, with no divisions and no median game.
+If those settings change, update `playoffRace` in `server/race.js`.
+
+## Design rules
+
+The UI follows the Vercel Web Interface Guidelines, the UNICEF UX/UI guidelines and the elayadesign skills.
+In practice that means:
+
+- one accent color, flat neutral surfaces, dark mode on `#181818`/`#1f1f1f`
+- type on the 12/14/16/18/20/24/30 px scale, tabular numbers right aligned, sentence case, no italics
+- every page has one `h1`, a matching browser title, a skip link and visible keyboard focus
+- tabs, sorting and scope are in the URL, and Back/Forward restore scroll position
+- skeleton loading (shown only after 200 ms), composed empty and error states
+- reduced motion respected
+- no inline styles, so the strict CSP holds
+
+Chart colors were checked with a color-blind palette validator.
+
+## Manager mapping
+
+`data/managers.json` links each person's Sleeper `user_id` and ESPN owner id so their record carries across
+platforms. Anyone not listed shows up under their platform name with a `?` badge.
+
+## Re-importing ESPN
+
+```sh
+# public seasons
+docker compose run --rm espn-import fetch 712715887 2024 raw/espn-2024
+# private seasons: espn_s2 and SWID cookies from a league member's browser
+docker compose run --rm espn-import fetch 712715887 2023 raw/espn-2023 --s2 '<espn_s2>' --swid '<SWID>'
+docker compose run --rm espn-import build raw/espn-2023 data/archive/espn-2023.json
+```
+
+Any `.json` in `data/archive/` is loaded into the database automatically.
+(Without Docker: `python3 scripts/import_espn.py ...` with the same arguments.)
+
+ESPN's public API shows trade votes, not which players moved, so ESPN trades are detected from week-to-week
+roster changes. The week shown is when the move first appeared on a roster.

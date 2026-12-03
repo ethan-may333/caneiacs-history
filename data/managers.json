@@ -1,0 +1,103 @@
+{
+  "_comment": "One entry per real person. Links their Sleeper user_id and ESPN owner id so history joins across platforms. Anyone left out still shows up, under their platform name. 'confirmed: false' = guessed, please check.",
+  "managers": [
+    {
+      "id": "peyton",
+      "name": "Peyton M.",
+      "sleeper": "984640978155872256",
+      "espn": "espn-c1470fa0d9235a79",
+      "confirmed": true
+    },
+    {
+      "id": "grant",
+      "name": "Grant M.",
+      "sleeper": "1261546148590522369",
+      "espn": "espn-c290bac817db1c4e",
+      "confirmed": true
+    },
+    {
+      "id": "aaron",
+      "name": "Aaron S.",
+      "sleeper": "1261546365289242625",
+      "espn": "espn-7b38a58dac3bb63d",
+      "confirmed": true
+    },
+    {
+      "id": "jason",
+      "name": "Jason A.",
+      "sleeper": "1152650925664923648",
+      "espn": "espn-ff3e7e7d32947372",
+      "confirmed": true
+    },
+    {
+      "id": "drew",
+      "name": "Drew B.",
+      "sleeper": "1000208126978756608",
+      "espn": "espn-fa03a951cd716fc2",
+      "confirmed": true
+    },
+    {
+      "id": "ethan",
+      "name": "Ethan M.",
+      "sleeper": "1127332443905830912",
+      "espn": "espn-0313164b468789cd",
+      "confirmed": true
+    },
+    {
+      "id": "fritz",
+      "name": "Fritz L.",
+      "sleeper": "1261546553282146305",
+      "espn": "espn-12d31bb08364143d",
+      "confirmed": true
+    },
+    {
+      "id": "sam",
+      "name": "Sam S.",
+      "sleeper": "1261799853160153088",
+      "espn": "espn-107c3ee156826226",
+      "confirmed": true
+    },
+    {
+      "id": "andrew",
+      "name": "Andrew D.",
+      "sleeper": "1260810519267266560",
+      "espn": "espn-abfbe6dfa9ec1961",
+      "confirmed": true
+    },
+    {
+      "id": "luke",
+      "name": "Luke P.",
+      "sleeper": "735917318990884864",
+      "espn": "espn-beae288008496352",
+      "confirmed": true
+    },
+    {
+      "id": "thomas",
+      "name": "Thomas H.",
+      "sleeper": "1258527814848614400",
+      "espn": "espn-ef3ceece1399210b",
+      "confirmed": true
+    },
+    {
+      "id": "anna",
+      "name": "Anna S.",
+      "sleeper": null,
+      "espn": "espn-ce4139e070e3060b",
+      "confirmed": true
+    },
+    {
+      "id": "andrews",
+      "name": "Andrew S.",
+      "sleeper": "1261458473439207424",
+      "espn": null,
+      "confirmed": true
+    },
+    {
+      "id": "lee",
+      "name": "Lee M.",
+      "sleeper": "1000493670988070912",
+      "espn": null,
+      "confirmed": true
+    }
+  ]
+}

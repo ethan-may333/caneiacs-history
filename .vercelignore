@@ -1,0 +1,9 @@
+# Not needed to build or run the site; raw/ holds members' full names. Never upload.
+raw/
+scripts/
+docker/
+Dockerfile*
+docker-compose.yml
+.env
+.env.*
+README.md

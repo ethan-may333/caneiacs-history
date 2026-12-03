@@ -1,0 +1,13 @@
+{
+  "name": "caneiacs-history",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "api": "node server/local.js",
+    "sync": "node -e \"import('./server/db.js').then(d=>d.ensureReady()).then(()=>import('./server/sync.js')).then(s=>s.syncIfStale({force:true})).then(r=>{console.log(r);process.exit(0)})\""
+  },
+  "dependencies": {
+    "pg": "^8.16.0"
+  }
+}

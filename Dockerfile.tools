@@ -1,0 +1,6 @@
+# Python image for the ESPN importer (scripts/import_espn.py). Standard library only.
+FROM python:3.13-alpine
+RUN adduser -D -u 1000 app
+USER app
+WORKDIR /work
+ENTRYPOINT ["python3", "-I", "scripts/import_espn.py"]
